@@ -51,6 +51,7 @@ AbstractImageReconstruction.cacheinfo
 ## RecoPlan
 
 ```@docs
+AbstractImageReconstruction.RecoPlan
 AbstractImageReconstruction.toPlan
 AbstractImageReconstruction.build
 Base.propertynames(::RecoPlan)
@@ -60,8 +61,34 @@ Base.setproperty!(::RecoPlan, ::Symbol, ::Any)
 AbstractImageReconstruction.setAll!
 AbstractImageReconstruction.clear!
 Base.ismissing(::RecoPlan, ::Symbol)
+AbstractImageReconstruction.isderived
+Base.copy(::RecoPlan)
+AbstractImageReconstruction.PlanError
+AbstractImageReconstruction.fielddoc
+AbstractImageReconstruction.fielddefaults
+```
+
+### Paths
+
+```@docs
+AbstractImageReconstruction.getpath
+AbstractImageReconstruction.setpath!
+AbstractImageReconstruction.pathto
+```
+
+### Observing and linking
+
+```@docs
 Observables.on(::Any, ::RecoPlan, ::Symbol)
+Observables.on(::Any, ::RecoPlan, ::Union{AbstractString, AbstractVector})
 Observables.off(::RecoPlan, ::Symbol, ::Any)
+AbstractImageReconstruction.link!
+AbstractImageReconstruction.unlink!
+```
+
+### Serialization and tree
+
+```@docs
 AbstractImageReconstruction.RecoPlanStyle
 AbstractImageReconstruction.CustomPlanStyle
 AbstractImageReconstruction.savePlan
@@ -75,7 +102,6 @@ AbstractImageReconstruction.parentproperties
 ## Miscellaneous
 
 ```@docs
-AbstractImageReconstruction.LinkedPropertyListener
 AbstractImageReconstruction.toKwargs(::AbstractImageReconstructionParameters)
 AbstractImageReconstruction.fromKwargs
 

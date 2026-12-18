@@ -88,8 +88,9 @@ end
       @test AIR.internals(built) !== AIR.internals(algo)
     end
 
-    # Non-plan values are shared
-    @test build(plan_set).solver === solver
+    # Parameters set as values become plans
+    @test plan_set.solver isa RecoPlan{PlanSolverParams}
+    @test build(plan_set).solver == solver
     # Defaults of the algorithm are used for missing fields
     @test build(RecoPlan(PlanAlgo; pre = pre, solver = solver)).scale == 1.0
   end
@@ -265,7 +266,8 @@ end
       # Type checking
       @test_throws Exception outer.reco = incorrect
       outer.reco = instance
-      @test outer.reco == instance
+      @test outer.reco isa RecoPlan{PlanFilterParams}
+      @test outer.reco.test_angles == instance.test_angles
       outer.reco = plan
       @test outer.reco == plan
       # Clearing
@@ -281,17 +283,17 @@ end
       # setAll! variants
       clear!(plan)
       # Kwargs
-      setAll!(plan; test_angles = test_angles, filter = nothing, doesntExist = 42)
+      setAll!(plan; test_angles = test_angles, filter = nothing)
       @test plan.test_angles == test_angles
       @test isnothing(plan.filter)
       clear!(plan)
       # Dict{Symbol}
-      setAll!(plan, Dict{Symbol, Any}(:test_angles => test_angles, :filter => nothing, :doesntExist => 42))
+      setAll!(plan, Dict{Symbol, Any}(:test_angles => test_angles, :filter => nothing))
       @test plan.test_angles == test_angles
       @test isnothing(plan.filter)
       clear!(plan)
       # Dict{String}
-      setAll!(plan, Dict{String, Any}("test_angles" => test_angles, "filter" => nothing, "doesntExist" => 42))
+      setAll!(plan, Dict{String, Any}("test_angles" => test_angles, "filter" => nothing))
       @test plan.test_angles == test_angles
       @test isnothing(plan.filter)
       clear!(plan)
@@ -340,10 +342,11 @@ end
     obsv = plan[:test_angles]
     @test obsv isa Observable
 
+    # clear! keeps the listeners
     on(fun, plan, :test_angles)
     clear!(plan)
     plan.test_angles = test_angles
-    @test !(observed[])
+    @test observed[]
 
     # Fields of algorithm plans are observable
     algo_plan = RecoPlan(PlanAlgo)

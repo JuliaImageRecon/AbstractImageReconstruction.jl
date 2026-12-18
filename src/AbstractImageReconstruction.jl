@@ -17,6 +17,6 @@ include("StructTransforms.jl")
 include("RecoPlans/RecoPlans.jl")
 include("Caching/Caching.jl")
 
-@compat public perform, prepare, internals, algorithmtype
+@compat public perform, prepare, internals, algorithmtype, fielddefaults
 
 end # module

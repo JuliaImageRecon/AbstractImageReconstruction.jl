@@ -224,10 +224,10 @@
       base_plan = RecoPlan(SweepParams)
 
       # Non-existent field in constructor
-      @test_throws ErrorException PlanSweep(base_plan, :nonexistent, [1, 2])
+      @test_throws PlanError PlanSweep(base_plan, :nonexistent, [1, 2])
 
       # Non-existent field via macro
-      @test_throws ErrorException begin
+      @test_throws PlanError begin
         @plan_sweep base_plan.nonexistent = [1, 2]
       end
     end

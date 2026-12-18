@@ -2,73 +2,163 @@ export AbstractRecoPlan, RecoPlan
 # Types that a plan describes: parameters and algorithms are nodes of a plan tree
 const PlanTarget = Union{AbstractImageReconstructionParameters, AbstractImageReconstructionAlgorithm}
 abstract type AbstractRecoPlan{T<:PlanTarget} end
+
+include("Errors.jl")
+
+# Path of a source of a link, relative to the plan of the linked property: `up` parents up, then the steps of `down`
+# (property names and indices of vector entries) down. The last step is the name of the source property.
+struct SourcePath
+  up::Int
+  down::Vector{Any}
+end
+
+# A link of a property: the function and the paths of its sources
+struct PlanLink
+  fn::Any
+  sources::Vector{SourcePath}
+end
+
+# State of a property. Its value is the set value or, if there is none, the value derived by its link, or `missing`.
+# The `Observable` takes the value once a change of the tree is complete, see `update!`.
+mutable struct PlanProperty
+  const observable::Observable{Any}
+  value::Any
+  set::Any
+  link::Union{Nothing, PlanLink}
+end
+PlanProperty() = PlanProperty(Observable{Any}(missing), missing, missing, nothing)
+
 """
     RecoPlan{T <: Union{AbstractImageReconstructionParameters, AbstractImageReconstructionAlgorithm}}
 
-Configuration template for an image reconstruction algorithm or parameters of type `T`. 
-A `RecoPlan{T}` has the same properties with type checking as `T` with the exception that properties can be missing and nested algorithms and parameters can again be `RecoPlan`s.
+Configuration template for an image reconstruction algorithm or parameters of type `T`. A `RecoPlan{T}` has the
+properties of `T`, in the order of its fields and without fields starting with `_`, with the type checks of `T`. Nested
+algorithms and parameters are again `RecoPlan`s, also as entries of vectors, and form a tree: a plan has a `parent` and
+`children`.
 
-Plans can be nested and form a tree. A parent plan can be accessed with `parent` and set with `parent!`. Algorithms and parameters can be converted to a plan with `toPlan`.
+Each property is in one of three states:
 
-Plans feature serialization with `savePlan` and `loadPlan` and the ability to attach callbacks to property changes with `Observables` and `on`.
+| State | Value |
+|---|---|
+| Set | Given by the user, a plan file or `toPlan` |
+| Derived | Computed by a link (see [`link!`](@ref)), because it is not set |
+| Missing | Neither; [`build`](@ref) leaves it out and the default of the constructor applies |
+
+Setting a property to `missing` removes the set value; the property is then derived if it has a link. See
+[`isderived`](@ref) and [`ismissing`](@ref Base.ismissing(::RecoPlan, ::Symbol)).
+
+Properties are reached by name (`plan.name`), by path ([`getpath`](@ref), [`setpath!`](@ref)) and by keywords
+([`setAll!`](@ref)). Each property has an `Observable` (`plan[:name]`) to which listeners are attached with `on`. Plans
+are converted from algorithms and parameters with [`toPlan`](@ref) and saved with [`savePlan`](@ref).
 """
 mutable struct RecoPlan{T} <: AbstractRecoPlan{T}
   parent::Union{Nothing, AbstractRecoPlan}
-  values::Dict{Symbol, Observable{Any}}
+  const properties::Dict{Symbol, PlanProperty}
+  # Listeners registered by path from this plan, see `on(f, plan, path)`
+  const observers::Vector{Any}
   # Store of the `:plan` caches, a `CacheStore`; subplans use the store of their root
   caches::Any
-  """
-      RecoPlan(::Type{T}; kwargs...) where {T <: Union{AbstractImageReconstructionParameters,
-                                                       AbstractImageReconstructionAlgorithm}}
-
-  Construct a RecoPlan of type `T` and set the properties with the given keyword arguments.
-  """
-  function RecoPlan(::Type{T}; kwargs...) where {T<:PlanTarget}
-    dict = Dict{Symbol, Observable{Any}}()
-    for field in visiblefields(T)
-      dict[field] = Observable{Any}(missing)
-    end
-    plan = new{getfield(parentmodule(T), nameof(T))}(nothing, dict, CacheStore(:plan))
-    setAll!(plan; kwargs...)
-    return plan
+  function RecoPlan{T}() where {T<:PlanTarget}
+    properties = Dict{Symbol, PlanProperty}(name => PlanProperty() for name in visiblefields(T))
+    return new{T}(nothing, properties, Any[], CacheStore(:plan))
   end
 end
+
+# A plan of `T` without values; plans are of the type without type parameters
+emptyplan(::Type{T}) where {T<:PlanTarget} = RecoPlan{getfield(parentmodule(T), nameof(T))}()
+
+"""
+    RecoPlan(::Type{T}; kwargs...) where {T <: Union{AbstractImageReconstructionParameters,
+                                                     AbstractImageReconstructionAlgorithm}}
+
+Construct a plan of type `T` and set its own properties with the given keywords, with the rules of
+[`setAll!`](@ref). Unlike `setAll!`, keywords do not reach properties of the same name deeper in the tree. All
+properties start missing, so a `NamedTuple` is a value if the type of the property takes one, and a `PlanError`
+otherwise.
+"""
+function RecoPlan(::Type{T}; kwargs...) where {T<:PlanTarget}
+  plan = emptyplan(T)
+  setkeywords!(plan, keywordpairs(kwargs), false)
+  return plan
+end
+
+properties(plan::RecoPlan) = getfield(plan, :properties)
+
+function planproperty(plan::RecoPlan{T}, name::Symbol) where {T}
+  prop = get(properties(plan), name, nothing)
+  isnothing(prop) || return prop
+  names = rankednames(name, collect(propertynames(plan)))
+  throw(PlanError(pathto(plan, name), "property `$name` does not exist in RecoPlan{$T}" * availabletext(names),
+                  String.(names)))
+end
+
+availabletext(names) = isempty(names) ? "" : "; available: " * join(map(n -> "`$n`", names), ", ")
 
 """
     propertynames(plan::RecoPlan{T}) where {T}
 
-Return a tupel of configurable properties of `T`. Unlike `propertynames(T)` this does not include properties starting with `_`.
+Return a tuple of the properties of `plan`: the fields of `T` in their order, without fields starting with `_`.
 """
-Base.propertynames(plan::RecoPlan{T}) where {T} = Tuple(keys(getfield(plan, :values)))
+Base.propertynames(plan::RecoPlan{T}) where {T} = visiblefields(T)
 """
     getproperty(plan::RecoPlan{T}, name::Symbol) where {T}
 
-Get the property `name` of `plan`. Equivalent to `plan.name`.
+Get the value of the property `name` of `plan`, set or derived, or `missing`. Equivalent to `plan.name`.
+
+A vector of plans is returned as it is held. Changing it in place (`plan.steps[1] = x`, `push!`) is not supported: it
+bypasses the plan like writing into an `Observable`. Set the vector as a whole, `plan.steps = [...]`.
 """
-Base.getproperty(plan::RecoPlan{T}, name::Symbol) where {T} = getfield(plan, :values)[name][]
+Base.getproperty(plan::RecoPlan{T}, name::Symbol) where {T} = planproperty(plan, name).value
 """
     getindex(plan::RecoPlan{T}, name::Symbol) where {T}
 
-Return the `Observable` for the `name` property of `plan`. Equivalent to `plan[name]`.
+Return the `Observable` of the property `name` of `plan`. Equivalent to `plan[name]`. It holds the value of the
+property, set or derived, and notifies its listeners of each change. A property keeps its `Observable` for the life of
+the plan, also across [`clear!`](@ref).
+
+Writing into the `Observable` directly (`plan[name][] = x`) is not supported: it skips the type check, the state of
+the property and its links. Set properties through the plan, `plan.name = x`.
 """
-Base.getindex(plan::RecoPlan{T}, name::Symbol) where {T} = getfield(plan, :values)[name]
+Base.getindex(plan::RecoPlan{T}, name::Symbol) where {T} = planproperty(plan, name).observable
 
 # Tree Interface
 """
     parent(plan::RecoPlan)
 
-Return the parent of `plan`.
+Return the parent of `plan`, or `nothing` for the root of a tree.
 """
 AbstractTrees.parent(plan::RecoPlan) = getfield(plan, :parent)
 AbstractTrees.ParentLinks(::Type{<:RecoPlan}) = AbstractTrees.StoredParents()
 function AbstractTrees.children(plan::RecoPlan)
   result = Vector{RecoPlan}()
-  for prop in propertynames(plan)
-    if getproperty(plan, prop) isa RecoPlan
-      push!(result, getproperty(plan, prop))
-    end
+  for name in propertynames(plan)
+    append!(result, plansin(properties(plan)[name].set))
   end
   return result
+end
+
+function root(plan::RecoPlan)
+  p = plan
+  while parent(p) !== nothing
+    p = parent(p)
+  end
+  return p
+end
+
+# Plans held by a value: the value itself or the entries of a vector
+plansin(x::RecoPlan) = RecoPlan[x]
+plansin(x::AbstractVector) = containsplans(x) ? RecoPlan[v for v in x if v isa RecoPlan] : RecoPlan[]
+plansin(x) = RecoPlan[]
+containsplans(x::AbstractVector) = !isbitstype(eltype(x)) && any(v -> v isa RecoPlan, x)
+containsplans(x) = false
+
+# Call `f` on each plan of the tree below `plan`, `plan` first
+function foreachplan(f, plan::RecoPlan)
+  f(plan)
+  for name in propertynames(plan)
+    foreach(p -> foreachplan(f, p), plansin(properties(plan)[name].set))
+  end
+  return nothing
 end
 
 export types, type
@@ -76,205 +166,334 @@ types(::AbstractRecoPlan{T}) where {T<:PlanTarget} = Tuple(fieldtype(T, name) fo
 type(::AbstractRecoPlan{T}, name::Symbol) where {T<:PlanTarget} = fieldtype(T, name)
 
 """
-    setproperty!(plan::RecoPlan{T}, name::Symbol, x::X) where {T, X}
-  
-Set the property `name` of `plan` to `x`. Equivalent to `plan.name = x`. Triggers callbacks attached to the property.
-"""
-function Base.setproperty!(plan::RecoPlan{T}, name::Symbol, x::X) where {T, X}  
-  if !haskey(getfield(plan, :values), name)
-    error("type $T has no field $name")
-  end
+    setproperty!(plan::RecoPlan{T}, name::Symbol, x)
 
+Set the property `name` of `plan` to `x`. Equivalent to `plan.name = x`. The value is checked against the type of the
+field of `T` and converted if needed; a plan fits a field if its type can. Parameters and algorithms, also as entries
+of vectors, are converted to plans with [`toPlan`](@ref). Setting `missing` removes the set value, and the property is
+derived if it has a link.
+
+Setting a plan makes it part of the tree. A plan that is already part of a tree in another place, or given twice, is a
+`PlanError`; set a `copy` instead. Vectors of plans are set as a whole; changing the vector of a property in place
+bypasses the plan and is not supported. Derived properties whose sources change are computed again, and once the plan is consistent the
+listeners of all changed properties are notified. Errors are [`PlanError`](@ref)s, also those of links that derive
+from the property; on an error nothing changes.
+"""
+function Base.setproperty!(plan::RecoPlan{T}, name::Symbol, x) where {T}
+  value = checkvalue(plan, name, planvalue(x))
+  checkinsertion(plan, name, value)
+  update!(plan) do changes
+    assign!(changes, plan, name, value)
+  end
+  return planproperty(plan, name).value
+end
+
+# Parameters and algorithms are set as plans
+planvalue(x::PlanTarget) = toPlan(x)
+planvalue(x::AbstractVector) = !isbitstype(eltype(x)) && any(v -> v isa PlanTarget, x) ?
+  map(v -> v isa PlanTarget ? toPlan(v) : v, x) : x
+planvalue(x) = x
+
+# Check a value for a property and convert it if needed
+function checkvalue(plan::RecoPlan{T}, name::Symbol, x) where {T}
+  planproperty(plan, name)
   t = type(plan, name)
-  if validvalue(plan, t, x) 
-    getfield(plan, :values)[name][] = x
+  fits(t, x) && return x
+  if !(x isa RecoPlan) && !containsplans(x)
+    converted = try
+      convert(t, x)
+    catch err
+      err isa MethodError || throw(PlanError(pathto(plan, name), err))
+      nothing
+    end
+    !isnothing(converted) && converted isa t && return converted
+  end
+  description = x isa RecoPlan ? "a $(typeof(x))" : "a value of type $(typeof(x))"
+  throw(PlanError(pathto(plan, name), "property `$name` of type $t cannot take $description"))
+end
+function acceptsvalue(plan::RecoPlan, name::Symbol, x)
+  try
+    checkvalue(plan, name, x)
+    return true
+  catch err
+    err isa PlanError || rethrow()
+    return false
+  end
+end
+
+fits(t, ::Missing) = true
+fits(t, ::RecoPlan{P}) where {P} = typeintersect(P, t) !== Union{}
+function fits(t, value::AbstractVector)
+  value isa t && return true
+  containsplans(value) || return false
+  bound = elementbound(t)
+  isnothing(bound) && return false
+  return all(x -> x isa RecoPlan ? fits(bound, x) : x isa bound, value)
+end
+fits(t, value) = value isa t
+
+# Upper bound of the element type of the array types in `t`, or `nothing`
+function elementbound(t)
+  t === Any && return Any
+  for u in Base.uniontypes(Base.unwrap_unionall(t))
+    u isa DataType && u <: AbstractArray || continue
+    s = u
+    while s.name !== Base.typename(AbstractArray)
+      s = supertype(s)
+    end
+    e = s.parameters[1]
+    return e isa TypeVar ? e.ub : e
+  end
+  return nothing
+end
+
+# A plan given as a value must not be part of a tree in another place, be given twice or be an ancestor of `plan`
+function checkinsertion(plan::RecoPlan, name::Symbol, value)
+  plans = plansin(value)
+  for (i, p) in enumerate(plans)
+    if any(q -> q === p, view(plans, 1:i-1))
+      throw(PlanError(pathto(plan, name), "the same plan is given twice; set a copy"))
+    end
+    q = plan
+    while !isnothing(q)
+      q === p && throw(PlanError(pathto(plan, name), "a plan cannot be set as a property of itself or of its subplans"))
+      q = parent(q)
+    end
+    owner = parent(p)
+    isnothing(owner) && continue
+    held = parentstep(p)
+    if owner !== plan || !(isempty(held) || first(held) === name)
+      throw(PlanError(pathto(plan, name), "the plan is already part of a tree at `$(pathto(p))`; set a copy"))
+    end
+  end
+  return nothing
+end
+
+# Changes of one update of a tree: properties whose value changed, linked properties to derive again, roots of
+# subtrees that were removed, and how to undo the changes
+mutable struct Changes
+  const written::Vector{Tuple{RecoPlan, Symbol}}
+  const recompute::Vector{Tuple{RecoPlan, Symbol}}
+  const detached::Vector{RecoPlan}
+  const undo::Vector{Any}
+  structural::Bool
+end
+Changes() = Changes(Tuple{RecoPlan, Symbol}[], Tuple{RecoPlan, Symbol}[], RecoPlan[], Any[], false)
+
+function markwritten!(changes::Changes, plan::RecoPlan, name::Symbol)
+  any(w -> w[1] === plan && w[2] === name, changes.written) || push!(changes.written, (plan, name))
+  return changes
+end
+
+function remember!(changes::Changes, prop::PlanProperty)
+  set, value, link = prop.set, prop.value, prop.link
+  push!(changes.undo, () -> (prop.set = set; prop.value = value; prop.link = link))
+  return changes
+end
+
+function setparent!(changes::Changes, plan::RecoPlan, p)
+  old = parent(plan)
+  push!(changes.undo, () -> setfield!(plan, :parent, old))
+  setfield!(plan, :parent, p)
+  return changes
+end
+
+# Apply the changes of `f(changes)` to the tree of `plan`: derive linked properties again and let listeners by path
+# follow replaced subtrees. If an error occurs, the changes are undone and the error is thrown. Otherwise the listeners
+# of all changed properties are notified, once the tree is consistent.
+function update!(f, plan::RecoPlan)
+  changes = Changes()
+  try
+    f(changes)
+    errors = PlanError[]
+    propagate!(root(plan), changes, errors)
+    for detached in changes.detached
+      append!(changes.recompute, linkedproperties(detached))
+      propagate!(detached, changes, errors)
+    end
+    isempty(errors) || throw(first(errors))
+  catch
+    foreach(undo -> undo(), Iterators.reverse(changes.undo))
+    rethrow()
+  end
+  observables = map(w -> properties(w[1])[w[2]], changes.written)
+  callbacks = changes.structural ? retarget!(root(plan), observables) : Any[]
+  foreach(prop -> Observables.setexcludinghandlers!(prop.observable, prop.value), observables)
+  foreach(prop -> notify(prop.observable), observables)
+  foreach(callback -> callback(), callbacks)
+  return plan
+end
+
+# Set the value of a property without checks; part of an update
+function assign!(changes::Changes, plan::RecoPlan, name::Symbol, value)
+  prop = properties(plan)[name]
+  remember!(changes, prop)
+  oldplans = plansin(prop.set)
+  newplans = plansin(value)
+  for p in oldplans
+    if !any(q -> q === p, newplans)
+      setparent!(changes, p, nothing)
+      push!(changes.detached, p)
+    end
+  end
+  for p in newplans
+    setparent!(changes, p, plan)
+    append!(changes.recompute, linkedproperties(p))
+  end
+  changes.structural |= !isempty(oldplans) || !isempty(newplans)
+  prop.set = value
+  if ismissing(value) && !isnothing(prop.link)
+    push!(changes.recompute, (plan, name))
   else
-    getfield(plan, :values)[name][] = convert(t, x)
+    prop.value = value
+    markwritten!(changes, plan, name)
   end
-
-  if x isa AbstractRecoPlan
-    parent!(x, plan)
-  end
-
-  return Base.getproperty(plan, name)
-end
-validvalue(plan, t, value::Missing) = true
-validvalue(plan, t::Type{T}, value::Missing) where T = true
-validvalue(plan, ::Type{T}, value::X) where {T, X <: T} = true
-validvalue(plan, ::Type{T}, value::AbstractRecoPlan{<:T}) where T = true
-# RecoPlans are stripped of parameters
-validvalue(plan, t::UnionAll, ::AbstractRecoPlan{T}) where T = T <: t || T <: Base.typename(t).wrapper
-validvalue(plan, t::Type{Union}, value) = validvalue(plan, t.a, value) || validvalue(plan, t.b, value)
-validvalue(plan, t, value) = false
-validvalue(plan, ::Type{arrT}, value::AbstractArray) where {T, arrT <: AbstractArray{T}} = all(x -> validvalue(plan, T, x), value)
-
-#X <: t || X <: RecoPlan{<:t} || ismissing(x)
-
-export setAll!
-"""
-    setAll!(plan::RecoPlan, name::Symbol, x)
-
-Recursively set the property `name` of each nested `RecoPlan` of `plan` to `x`.
-"""
-function setAll!(plan::AbstractRecoPlan, name::Symbol, x)
-  set = Ref(false)
-  found = Ref(false)
-  setAll!(plan, name, x, set, found)
-  if !set[]
-    if !found[]
-      @warn "Could not set all `$name` properties of plan: Property not found"
-    else
-      @warn "Could not set all `$name` properties of plan: Property of type $(typeof(x)) cannot be converted to the correct type"
-    end
-  end
-  return nothing
+  return changes
 end
 
-function setAll!(plan::RecoPlan{T}, name::Symbol, x, set, found) where {T<:PlanTarget}
-  fields = getfield(plan, :values)
-  
-  # Filter out nested plans
-  nestedPlans = filter(entry -> begin 
-    val = Observables.to_value(last(entry))
-    return isa(val, AbstractRecoPlan) || isa(val, AbstractArray{<:AbstractRecoPlan})
-  end, fields)
+"""
+    isderived(plan::RecoPlan, name::Symbol)
 
-  # Recursively call setAll! on nested plans
-  for (key, nested) in nestedPlans
-    key != name && setAll!(Observables.to_value(nested), name, x, set, found)
-  end
-
-  # Set the value of the field
-  if hasproperty(plan, name)
-    try
-      found[] |= true
-      Base.setproperty!(plan, name, x)
-      set[] |= true
-    catch ex
-      @warn "Could not set $name of $T with value of type $(typeof(x))"
-    end
-  end
-  return nothing
+Return `true` if the property `name` of `plan` is derived: it has a link (see [`link!`](@ref)) and no set value. Its
+value is `missing` if a source of the link is missing or does not exist.
+"""
+function isderived(plan::RecoPlan, name::Symbol)
+  prop = planproperty(plan, name)
+  return ismissing(prop.set) && !isnothing(prop.link)
 end
-setAll!(plans::AbstractArray{<:AbstractRecoPlan}, name::Symbol, args...) = foreach(p -> setAll!(p, name, args...), plans) 
-"""
-    setAll!(plan::AbstractRecoPlan; kwargs...)
+export isderived
 
-Call `setAll!` with each given keyword argument.
 """
-function setAll!(plan::AbstractRecoPlan; kwargs...)
-  for key in keys(kwargs)
-    setAll!(plan, key, kwargs[key])
-  end
-end
-"""
-    setAll!(plan::AbstractRecoPlan, dict::Union{Dict{Symbol, Any}, Dict{String, Any}})
+    ismissing(plan::RecoPlan, name::Symbol)
 
-Call `setAll!` with each entries of the dict.
+Return `true` if the property `name` of `plan` has no value, neither set nor derived. [`build`](@ref) leaves such a
+property out, so that the default of the constructor applies.
 """
-setAll!(plan::AbstractRecoPlan, dict::Dict{Symbol, Any}) = setAll!(plan; dict...)
-setAll!(plan::AbstractRecoPlan, dict::Dict{String, Any}) = setAll!(plan, Dict{Symbol, Any}(Symbol(k) => v for (k,v) in dict))
+Base.ismissing(plan::RecoPlan, name::Symbol) = ismissing(planproperty(plan, name).value)
 
 export clear!
 """
     clear!(plan::RecoPlan, preserve::Bool = true)
 
-Clear all properties of `plan`. If `preserve` is `true`, nested `RecoPlan`s are preserved.
+Set all properties of `plan` to `missing`. If `preserve` is `true`, nested plans are kept and cleared, otherwise they are
+removed as well. The `Observable`s of the properties, their listeners and their links stay. Listeners of changed
+properties are notified, and derived properties are computed again.
 """
-function clear!(plan::RecoPlan{T}, preserve::Bool = true) where {T<:PlanTarget}
-  dict = getfield(plan, :values)
-  for key in keys(dict)
-    value = dict[key][]
-    if typeof(value) <: RecoPlan && preserve 
-      clear!(value, preserve)
-    else
-      value = missing
-    end
-    dict[key] = Observable{Any}(value)
+function clear!(plan::RecoPlan, preserve::Bool = true)
+  update!(plan) do changes
+    clear!(changes, plan, preserve)
   end
   return plan
 end
-
-function Base.copy(plan::RecoPlan{T}) where {T}
-  # Old storage
-  old_vals = getfield(plan, :values)
-
-  # New observables and empty values
-  new_plan = RecoPlan(T)
-  # A copy shares the cached results
-  setfield!(new_plan, :caches, cachestore(plan))
-
-  for (name, obs) in old_vals
-    v = obs[]
-    new_v = if v isa RecoPlan
-      copy(v) # recursively clone RecoPlan subtree
-    elseif v isa AbstractArray{<:AbstractRecoPlan}
-      map(copy, v)
-    else
-      v # share proper values
+function clear!(changes::Changes, plan::RecoPlan, preserve::Bool)
+  for name in propertynames(plan)
+    prop = properties(plan)[name]
+    if preserve && !isempty(plansin(prop.set))
+      foreach(p -> clear!(changes, p, preserve), plansin(prop.set))
+    elseif !ismissing(prop.set)
+      assign!(changes, plan, name, missing)
     end
-    # Reuse type-checking and parent construction
-    Base.setproperty!(new_plan, name, new_v)
   end
-
-  return new_plan
+  return changes
 end
 
+"""
+    copy(plan::RecoPlan)
+
+Copy the tree of `plan` with its values and links. The copy shares the cache store of the plan, and so its cached
+results (see [`@cached`](@ref)). Values that are not plans are shared. The copy has no listeners. Links whose sources are
+outside of the copied tree have no source in the copy, until the copy becomes part of a tree that has them.
+"""
+function Base.copy(plan::RecoPlan)
+  result = copytree(plan)
+  setfield!(result, :caches, cachestore(plan))
+  update!(result) do changes
+    append!(changes.recompute, linkedproperties(result))
+  end
+  return result
+end
+
+function copytree(plan::RecoPlan{T}) where {T}
+  result = RecoPlan{T}()
+  for name in propertynames(plan)
+    prop = properties(plan)[name]
+    target = properties(result)[name]
+    set = prop.set
+    if set isa RecoPlan
+      set = copytree(set)
+    elseif containsplans(set)
+      set = map(x -> x isa RecoPlan ? copytree(x) : x, set)
+    end
+    foreach(p -> setfield!(p, :parent, result), plansin(set))
+    target.set = set
+    target.link = prop.link
+    target.value = ismissing(set) ? prop.value : set
+    Observables.setexcludinghandlers!(target.observable, target.value)
+  end
+  return result
+end
 
 export parent!, parentproperty, parentproperties
 """
     parent!(plan::RecoPlan, parent::RecoPlan)
 
-Set the parent of `plan` to `parent`.
+Set the parent of `plan` to `parent`. Setting a plan as a property of another sets its parent; this function is for
+custom deserialization.
 """
 parent!(plan::RecoPlan, parent::AbstractRecoPlan) = setfield!(plan, :parent, parent)
 """
     parentproperties(plan::RecoPlan)
 
-Return a vector of property names of `plan` in its parent, s.t. `getproperty(parent(plan), last(parentproperties(plan))) === plan`. Return an empty vector if `plan` has no parent.
+Return the path of `plan` from the root of its tree as a vector of property names and indices of vector entries, such
+as `[:solver, :steps, 2]`. Return an empty vector if `plan` has no parent. See [`pathto`](@ref) for the path as a
+string.
 """
-function parentproperties(plan::AbstractRecoPlan)
-  trace = Symbol[]
-  return parentproperties!(trace, plan)
-end
+parentproperties(plan::RecoPlan) = pathsteps(plan)
 """
     parentproperty(plan::RecoPlan)
 
-Return the property name of `plan` in its parent, s.t. `getproperty(parent(plan), parentproperty(plan)) === plan`. Return `nothing` if `plan` has no parent.
+Return the name of the property of the parent of `plan` that holds `plan`, directly or as an entry of a vector. Return
+`nothing` if `plan` has no parent.
 """
-function parentproperty(plan::AbstractRecoPlan)
-  p = parent(plan)
-  if !isnothing(p)
-    for property in propertynames(p)
-      if getproperty(p, property) === plan
-        return property
-      end
-    end
-  end
-  return nothing
-end
-function parentproperties!(trace::Vector{Symbol}, plan::AbstractRecoPlan)
-  p = parent(plan)
-  parentprop = parentproperty(plan)
-  if !isnothing(p) && !isnothing(parentprop)
-    pushfirst!(trace, parentprop)
-    return parentproperties!(trace, p)
-  end
-  return trace
+function parentproperty(plan::RecoPlan)
+  steps = parentstep(plan)
+  return isempty(steps) ? nothing : first(steps)
 end
 
-"""
-    ismissing(plan::RecoPlan, name::Symbol)
-Indicate if the property `name` of `plan` is missing.
-"""
-Base.ismissing(plan::RecoPlan, name::Symbol) = ismissing(getfield(plan, :values)[name])
+# Steps from the parent of `plan` to `plan`: a property name and, for an entry of a vector, its index
+function parentstep(plan::RecoPlan)
+  p = parent(plan)
+  isnothing(p) && return Any[]
+  for name in propertynames(p)
+    value = properties(p)[name].set
+    value === plan && return Any[name]
+    if value isa AbstractVector && !isbitstype(eltype(value))
+      i = findfirst(x -> x === plan, value)
+      isnothing(i) || return Any[name, i]
+    end
+  end
+  return Any[]
+end
+
+# Steps from the root to `plan`
+function pathsteps(plan::RecoPlan)
+  steps = Any[]
+  p = plan
+  while !isnothing(parent(p))
+    prepend!(steps, parentstep(p))
+    p = parent(p)
+  end
+  return steps
+end
 
 export build
 """
     build(plan::RecoPlan{T}) where {T}
 
 Recursively build a plan from a `RecoPlan` by converting all properties to their actual values using keyword argument
-constructors. Missing properties are left out, so that the constructor uses its defaults.
+constructors. Missing properties are left out, so that the constructor uses its defaults. An error of a constructor is
+thrown as a [`PlanError`](@ref) with the path of the plan and its required properties without value. Errors of
+`prepare` are thrown as they are.
 
 An algorithm is then prepared with [`prepare`](@ref AbstractImageReconstruction.prepare) in a turn of the algorithm.
 It uses the cache store of the root plan for `:plan` caches, see [`@cached`](@ref). Algorithms nested in an algorithm
@@ -287,18 +506,35 @@ build(plans::AbstractArray{<:RecoPlan}) = map(build, plans)
 # Construct the value of a plan and its nested plans without preparing algorithms
 function construct(plan::RecoPlan{T}) where {T<:PlanTarget}
   fields = Dict{Symbol, Any}()
-  for (name, value) in getfield(plan, :values)
-    value = Observables.to_value(value)
+  for name in propertynames(plan)
+    value = properties(plan)[name].value
     # Recursively construct nested plans
-    if value isa RecoPlan || value isa AbstractArray{<:RecoPlan}
+    if value isa RecoPlan
       value = construct(value)
+    elseif containsplans(value)
+      value = map(x -> x isa RecoPlan ? construct(x) : x, value)
     end
     # Remove missing values
     ismissing(value) || (fields[name] = value)
   end
-  return T(; fields...)
+  try
+    return T(; fields...)
+  catch err
+    err isa PlanError && rethrow()
+    required = requiredmissing(plan)
+    cause = isempty(required) ? err :
+      "required properties without value: " * join(map(n -> "`$n`", required), ", ") * " ($(sprint(showerror, err)))"
+    throw(PlanError(pathto(plan), cause, String.(required)))
+  end
 end
 construct(plans::AbstractArray{<:RecoPlan}) = map(construct, plans)
+
+# Properties without value and without a default, if the defaults of the type are known
+function requiredmissing(plan::RecoPlan{T}) where {T}
+  defaults = fielddefaults(T)
+  isnothing(defaults) && return Symbol[]
+  return Symbol[name for name in propertynames(plan) if ismissing(plan, name) && !haskey(defaults, name)]
+end
 
 # Prepare the outermost algorithms of a built value, each with its nested algorithms
 function finish(value, plan)
@@ -353,26 +589,22 @@ export toPlan
 """
     toPlan(value::Union{AbstractImageReconstructionParameters, AbstractImageReconstructionAlgorithm})
 
-Convert parameters or an algorithm to a (nested) `RecoPlan` of their visible fields.
+Convert parameters or an algorithm to a (nested) `RecoPlan` of their visible fields. Nested parameters and algorithms
+become plans, also entries of vectors. All properties are set.
 """
 function toPlan(value::PlanTarget)
-  plan = RecoPlan(typeof(value))
-  for field in visiblefields(typeof(value))
-    x = getfield(value, field)
-    if x isa PlanTarget
-      x = toPlan(plan, x)
+  plan = emptyplan(typeof(value))
+  update!(plan) do changes
+    for name in visiblefields(typeof(value))
+      assign!(changes, plan, name, checkvalue(plan, name, planvalue(getfield(value, name))))
     end
-    Base.setproperty!(plan, field, x)
   end
   return plan
 end
-function toPlan(parent::AbstractRecoPlan, x)
-  plan = toPlan(x)
-  parent!(plan, parent)
-  return plan
-end
 
+include("Paths.jl")
+include("Links.jl")
+include("Keywords.jl")
 include("Serialization.jl")
 include("Show.jl")
-include("Listeners.jl")
 include("Sweeps.jl")

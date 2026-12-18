@@ -117,18 +117,16 @@ getRadonPlanList()
 # Load a plan by name (modules are automatically used):
 plan = RadonRecoPlan("filtered")
 
-# Or set up reconstructions using the plans directly or our helper method:
+# Or set up reconstructions using the plans directly or our helper method. Each keyword must name a property of the
+# plan:
 params = Dict{Symbol, Any}()
 params[:frames] = collect(1:3)
-params[:eltype] = eltype(sinograms)
 params[:shape] = size(images)[1:3]
 params[:angles] = angles
-params[:iterations] = 20
-params[:reg] = [L2Regularization(0.001), PositiveRegularization()]
-params[:solver] = CGNR
 image_direct = reconstruct("direct", sinograms; params...)
 image_filtered = reconstruct("filtered", sinograms; params...)
-image_iter = reconstruct("iterative", sinograms; params...)
+image_iter = reconstruct("iterative", sinograms; params..., eltype = eltype(sinograms), iterations = 20,
+  reg = [L2Regularization(0.001), PositiveRegularization()], solver = CGNR)
 
 # The figure shows the first three frames at slice `z = 12`, one row per frame: the phantom, the sinogram and the
 # reconstructions of the three stored plans.

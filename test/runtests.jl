@@ -111,6 +111,10 @@ end
   include("reco_plan.jl")
   include("struct_transforms.jl")
   include("serialization.jl")
-  include("linkedproperty.jl")
   include("reco_plan_sweeps.jl")
+  include("plan_testtypes.jl")
+  include("plan_states.jl")
+  include("plan_links.jl")
+  include("plan_paths.jl")
+  include("plan_keywords.jl")
 end

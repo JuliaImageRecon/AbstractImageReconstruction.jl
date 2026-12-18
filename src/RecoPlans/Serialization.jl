@@ -151,11 +151,17 @@ loadPlan("plan.toml", modules; field_style=CustomStyle())
 abstract type CustomPlanStyle <: StructUtils.StructStyle end
 StructUtils.lower(::CustomPlanStyle, x) = StructUtils.lower(RecoPlanStyle(), x)
 
+function checknolinks(plan::RecoPlan)
+  for (p, name) in linkedproperties(plan)
+    throw(ArgumentError("cannot save the plan: property `$(pathto(p, name))` has a link, and plan files do not hold links"))
+  end
+end
+
 export savePlan
 """
     savePlan(file::Union{AbstractString, IO}, plan::RecoPlan; plan_style=RecoPlanStyle(), field_style=RecoPlanStyle())
 
-Save the `plan` to the `file` in TOML format.
+Save the `plan` to the `file` in TOML format. A plan with links (see [`link!`](@ref)) cannot be saved.
 
 ## Keywords
 
@@ -165,12 +171,14 @@ Save the `plan` to the `file` in TOML format.
 See also `loadPlan`, `RecoPlanStyle`.
 """
 function savePlan(filename::String, plan::RecoPlan; kwargs...)
+  checknolinks(plan)
   open(filename, "w") do io
       savePlan(io, plan; kwargs...)
   end
 end
 
 function savePlan(io::IO, plan::RecoPlan; plan_style = RecoPlanStyle(), field_style = RecoPlanStyle())
+  checknolinks(plan)
   with(PLAN_STYLE => plan_style, FIELD_STYLE => field_style) do
     dict = StructUtils.lower(RecoPlanStyle(), plan)
     TOML.print(io, dict)
@@ -183,7 +191,6 @@ function StructUtils.lower(::RecoPlanStyle, plan::RecoPlan{T}) where T
     TYPE_TAG => "RecoPlan{$(nameof(T))}"
   )
 
-  listenerDict = Dict{String, Any}()
   for field in propertynames(plan)
     value = getproperty(plan, field)
     if !ismissing(value)
@@ -204,15 +211,8 @@ function StructUtils.lower(::RecoPlanStyle, plan::RecoPlan{T}) where T
         dict[string(field)] = fieldvalue
       end
     end
-    listeners = filter(l -> l isa AbstractPlanListener, last.(Observables.listeners(plan[field])))
-    if !isempty(listeners)
-      listenerDict[string(field)] = map(l -> StructUtils.lower(PLAN_STYLE[], l), listeners)
-    end
   end
 
-  if !isempty(listenerDict) 
-    dict[LISTENER_TAG] = listenerDict
-  end
   return dict
 end
 
@@ -245,7 +245,6 @@ export loadPlan
     loadPlan(filename::Union{AbstractString, IO}, modules::Vector{Module}; plan_style=RecoPlanStyle(), field_style=RecoPlanStyle())
 
 Load a `RecoPlan` from a TOML file. The `modules` argument is a vector of modules that contain the types used in the plan.
-After loading the plan, the listeners are attached to the properties using `loadListener!`.
 
 ## Keywords
 
@@ -269,7 +268,6 @@ function loadPlan(filename::IO, modules::Vector{Module}; plan_style=RecoPlanStyl
         PLAN_STYLE => plan_style,
         FIELD_STYLE => field_style) do
     plan, _ = StructUtils.make(plan_style, RecoPlan, dict)
-    loadListeners!(plan, dict)
     return plan
   end
   return plan
@@ -375,34 +373,6 @@ function deserializeUnion(union_type::Union, union_dict)
           "Define a more specific `StructUtils.lift` for this union.")
   end
 end
-
-loadListeners!(plan, dict) = loadListeners!(plan, plan, dict)
-function loadListeners!(root::RecoPlan, plan::RecoPlan{T}, dict) where {T<:PlanTarget}
-  if haskey(dict, LISTENER_TAG)
-    for (property, listenerDicts) in dict[LISTENER_TAG]
-      for listenerDict in listenerDicts
-        loadListener!(plan, Symbol(property), listenerDict)
-      end
-    end
-  end
-  for property in propertynames(plan)
-    value = getproperty(plan, property)
-    if value isa RecoPlan
-      loadListeners!(root, value, dict[string(property)])
-    end
-  end
-end
-"""
-    loadListener!(plan, name::Symbol, dict, modDict)
-
-Load a listener from `dict` and attach it to property `name` of `plan`
-"""
-function loadListener!(plan, name::Symbol, dict)
-  type = MODULE_DICT[dict[MODULE_TAG], dict[TYPE_TAG]]
-  return loadListener!(type, plan, name, dict)
-end
-
-
 
 StructUtils.lift(::RecoPlanStyle, ::Type{T}, source) where T = convert(T, source), source
 StructUtils.lift(::RecoPlanStyle, ::Type{Symbol}, source::AbstractString) = Symbol(source), source

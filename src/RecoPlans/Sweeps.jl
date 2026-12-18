@@ -39,7 +39,8 @@ struct PlanSweep{T, P}
   field::Symbol
   values::Vector{T}
   function PlanSweep(plan::RecoPlan{P}, field::Symbol, values::Vector{T}) where {T,P}
-    if !all([validvalue(plan, type(plan, field), v) for v in values])
+    planproperty(plan, field)
+    if !all(v -> acceptsvalue(plan, field, v), values)
       throw(ArgumentError("Field $field sweeps over values with an invalid type"))
     end
     return new{T, P}(plan, field, values)
@@ -86,20 +87,8 @@ function Base.show(io::IO, ::MIME"text/plain", zs::ZipSweep)
     end
 end
 
-function root(plan::RecoPlan)
-  p = plan
-  while parent(p) !== nothing
-    p = parent(p)
-  end
-  return p
-end
-function subplan_at(root_plan::AbstractRecoPlan, path::Vector{Symbol})
-    p = root_plan
-    for name in path
-        p = getproperty(p, name)
-    end
-    return p
-end
+# The plan at the steps `path` from `root_plan`
+subplan_at(root_plan::RecoPlan, path::Vector{Any}) = isempty(path) ? root_plan : last(walkpath(root_plan, path))
 
 
 function Base.getindex(sweep::PlanSweep, i::Int)
@@ -109,7 +98,7 @@ function Base.getindex(sweep::PlanSweep, i::Int)
   # Create copy from root, then find copy of "self" and set new value
   base_root = root(sweep.plan)
   p = copy(base_root)
-  path = parentproperties(sweep.plan)  # from root(base_root) to sweep.plan
+  path = pathsteps(sweep.plan)  # from root(base_root) to sweep.plan
   sub = subplan_at(p, path)
   setproperty!(sub, sweep.field, sweep.values[i])
   return p
@@ -146,7 +135,7 @@ function Base.getindex(sweep::ProdSweep, i::Int)
   p = copy(base_root)
   indices = Tuple(CartesianIndices(Tuple(length.(sweep.sweeps))))[i].I
   for (sweep_i, idx) in zip(sweep.sweeps, indices)
-    path = parentproperties(sweep_i.plan)
+    path = pathsteps(sweep_i.plan)
     sub  = subplan_at(p, path)
     setproperty!(sub, sweep_i.field, sweep_i.values[idx])
   end
@@ -160,7 +149,7 @@ function Base.getindex(sweep::ZipSweep, i::Int)
   base_root = root(sweep.sweeps[1].plan)
   p = copy(base_root)
   for sweep_i in sweep.sweeps
-    path = parentproperties(sweep_i.plan)
+    path = pathsteps(sweep_i.plan)
     sub  = subplan_at(p, path)
     setproperty!(sub, sweep_i.field, sweep_i.values[i])
   end

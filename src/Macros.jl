@@ -211,6 +211,27 @@ function _build_kwarg_constructor(spec::StructSpec)
   )
 end
 
+# Text of a default as written in the definition
+function defaulttext(ex)
+  ex isa Expr && return string(Base.remove_linenums!(copy(ex)))
+  ex isa Union{Symbol, QuoteNode} && return string(ex)
+  return repr(ex)
+end
+
+# Record the defaults of the fields for printing plans, see `fielddefaults`
+function _build_fielddefaults(spec::StructSpec)
+  entries = [Expr(:kw, field.name, defaulttext(field.default)) for field in spec.fields if field.default !== notspecified]
+  value = isempty(entries) ? :(NamedTuple()) : Expr(:tuple, Expr(:parameters, entries...))
+  return :($AbstractImageReconstruction.fielddefaults(::Type{<:$(spec.name)}) = $value)
+end
+
+# Record the docstrings of the fields, see `fielddoc`
+function _build_fielddocs(spec::StructSpec)
+  entries = [Expr(:kw, field.name, field.doc) for field in spec.fields if !isnothing(field.doc)]
+  isempty(entries) && return :()
+  return :($AbstractImageReconstruction.fielddocs(::Type{<:$(spec.name)}) = $(Expr(:tuple, Expr(:parameters, entries...))))
+end
+
 function _warn_defaults(spec::StructSpec)
   fields_with_defaults = [field.name for field in spec.fields if field.default !== notspecified]
   if !isempty(fields_with_defaults)
@@ -225,7 +246,9 @@ function define_parameter(mod::Module, macroname::String, spec::StructSpec; gene
     $(_build_supertype_check(mod, macroname, spec, AbstractImageReconstructionParameters))
     $(_build_struct_definition(spec))
     $(generate_constructor ? _build_kwarg_constructor(spec) : :())
+    $(generate_constructor ? _build_fielddefaults(spec) : :())
     $(_build_validation_method(spec))
+    $(_build_fielddocs(spec))
   end
 end
 
@@ -248,6 +271,8 @@ The `@parameter` macro generates:
 - A struct with the specified fields
 - A keyword constructor for easy instantiation: `Name(field1=val1, field2=val2)` with (optional) validation
 - A `validate!` function for parameter validation (if `@validate` is used)
+- Records of the defaults and docstrings of the fields, which printing a plan and [`fielddoc`](@ref) show (defaults
+  only with the generated constructor, see [`fielddefaults`](@ref AbstractImageReconstruction.fielddefaults))
 
 A given supertype must be a subtype of `AbstractImageReconstructionParameters`.
 
@@ -348,6 +373,7 @@ The `@chain` macro generates:
 - A keyword constructor for easy instantiation
 - A `validate!` function (if `@validate` is used)
 - Call methods that chain the step parameters sequentially
+- Records of the defaults and docstrings of the fields, as `@parameter` does
 
 When called, the composite parameter executes each step in order:
 ```julia
@@ -426,6 +452,7 @@ function define_algorithm(mod::Module, spec::StructSpec; generate_constructor::B
         return $(spec.name)($(names...), $AlgorithmInternals())
       end
       $(_build_kwarg_constructor(spec))
+      $(_build_fielddefaults(spec))
     end
   else
     :()
@@ -436,6 +463,7 @@ function define_algorithm(mod::Module, spec::StructSpec; generate_constructor::B
     $(_build_struct_definition(spec, Any[internals_field]))
     $constructors
     $(_build_validation_method(spec))
+    $(_build_fielddocs(spec))
     $AbstractImageReconstruction.internals(algo::$(spec.name)) = getfield(algo, :_internals)
   end
 end
@@ -471,6 +499,8 @@ The macro generates:
   constructor over the visible fields. Both create fresh internals.
 - `AbstractImageReconstruction.internals(algo)`.
 - A `validate!` method (if `@validate` is used).
+- Records of the defaults and docstrings of the fields, which printing a plan and [`fielddoc`](@ref) show (defaults
+  only with the generated constructors).
 
 A given supertype must be a subtype of `AbstractImageReconstructionAlgorithm`.
 

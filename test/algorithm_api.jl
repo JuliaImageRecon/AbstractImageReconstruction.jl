@@ -511,10 +511,8 @@ end
 
     inner_calls = Ref(0)
     outer_calls = Ref(0)
-    # Set the fields one by one: setAll! in the keyword constructor of RecoPlan would also set `inner.calls`
-    plan = RecoPlan(ApiPreparedOuter)
-    plan.inner = RecoPlan(ApiPreparedAlgo; calls = inner_calls)
-    plan.calls = outer_calls
+    # The keyword constructor of RecoPlan sets only the outer `calls`, not `inner.calls`
+    plan = RecoPlan(ApiPreparedOuter; inner = RecoPlan(ApiPreparedAlgo; calls = inner_calls), calls = outer_calls)
     algo = build(plan)
     @test algo.inner isa ApiPreparedAlgo
     @test inner_calls[] == 1

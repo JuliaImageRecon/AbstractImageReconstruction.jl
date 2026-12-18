@@ -19,7 +19,7 @@ Algorithms can be extended either by defining new parameter types (new processin
 * Reconstruction control flow defined with multiple dispatch on extensible and exchangeable type hierarchies
 * Separation of data processing (callable parameter objects) and running (algorithms that run calls one at a time, first in, first out)
 * Storing, loading, and manipulating of reconstruction algorithms with (partially) specified parameters via `RecoPlan`
-* Attaching callbacks to parameter changes with `Observables.jl`
+* Observing and linking parameters of plans with `Observables.jl`
 * Parameter sweeps and other generic utilities
 
 ## Installation
@@ -59,7 +59,7 @@ image2 = reconstruct(algo2, raw)
 
 Unlike concrete algorithm instances, a `RecoPlan` may still be missing certain values of its properties. Furthermore, they can encode the structure of an image reconstruction algorithm without concrete parameterization. This allows users to preconfigure image reconstruction templates.
 
-It is also possible to attach listeners to `RecoPlan` properties using `Observables.jl`, which call user-specified functions when they are changed. This allows specific `RecoPlans` to provide smart default parameter choices or embedding a plan into a GUI.
+Properties of a `RecoPlan` are set by name, by path and by keywords, and errors name the property they concern. Each property has an `Observable` from `Observables.jl`, which calls listeners when it changes, and links derive a property from others while it is not set. This allows plans to provide default choices that depend on other parameters, and a GUI to show and edit a plan.
 
 ## Implementing a reconstruction package
 
@@ -135,14 +135,18 @@ Save and load plans as TOML files:
 - Plans as templates for repeated reconstructions
 - See [Serialization](generated/howto/serialization.md) and [Storage](generated/howto/storage.md)
 
-#### Observables
+#### Setting properties
 
-Reactive programming for interactive applications:
+- Set properties by name, by path (`setpath!`) and with keywords (`setAll!`), flat or nested
+- Errors are `PlanError`s with the path of the property
+- See [Setting Properties](generated/howto/setting.md)
 
-- Attach callbacks to plan property changes with `Observables.on`
-- Link properties with `LinkedPropertyListener` (e.g., derive one parameter from another)
-- Connect callbacks to interactive GUI applications for generic reconstruction UIs
-- See [Observables](generated/howto/observables.md)
+#### Observing and linking properties
+
+- Attach listeners to properties with `Observables.on`, by name or by path
+- Derive a property from others with `link!` while it is not set
+- Connect listeners to interactive applications for generic reconstruction UIs
+- See [Observing and Linking Properties](generated/howto/observing.md)
 
 #### Custom constructors and preparation
 

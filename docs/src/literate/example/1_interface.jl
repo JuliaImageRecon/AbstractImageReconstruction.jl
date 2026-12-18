@@ -50,7 +50,9 @@ abstract type AbstractIterativeRadonAlgorithm <: AbstractRadonAlgorithm end
 # It also allows us to validate the values of our parameters:
 using Statistics
 @parameter struct RadonPreprocessingParameters <: AbstractRadonPreprocessingParameters
+  "Frames to reconstruct, all frames if empty"
   frames::Vector{Int64} = []
+  "Number of consecutive frames averaged into one"
   numAverages::Int64 = 1
 
   @validate begin
