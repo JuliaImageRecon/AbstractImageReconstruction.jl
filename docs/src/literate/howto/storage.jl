@@ -6,7 +6,7 @@ include("../../literate/example/example_include_all.jl") #hide
 # This guide shows how to set up a plan storage system for automatic RecoPlan and module discovery.
 # Ideally, this is implemented in a reconstruction package and abstracted away from the users.
 
-# ## Basic Storage System
+# ## Setting up a basic storage system
 
 # Here's a simple system for managing plan directories and modules.
 # We first track plans and modules for our reconstruction:
@@ -39,7 +39,7 @@ function planpath(name::AbstractString)
   throw(ArgumentError("Could not find plan: $name"))
 end
 
-# ## Radon-Specific Storage System
+# ## Storing Radon plans
 
 # Once we define this tooling in our Radon package, we can provide default reconstruction algorithms.
 # Let's assume we have a subfolder called `config` for stored `RecoPlan`s:
@@ -102,7 +102,7 @@ plan = RecoPlan(IterativeRadonAlgorithm;
 )
 savePlan(joinpath(DEFAULT_PLANS_PATH, "iterative.toml"), plan)
 
-# ## Usage Example
+# ## Using stored plans
 
 # With this system, using our reconstructions becomes much simpler.
 # Users only need to load our reconstruction package `OurRadonReco`:
@@ -130,13 +130,15 @@ image_direct = reconstruct("direct", sinograms; params...)
 image_filtered = reconstruct("filtered", sinograms; params...)
 image_iter = reconstruct("iterative", sinograms; params...)
 
+# The figure shows the first three frames at slice `z = 12`, one row per frame: the phantom, the sinogram and the
+# reconstructions of the three stored plans.
 fig = Figure()
 for i = 1:3
-  plot_image(fig[i,1], reverse(images[:, :, 24, i]), title = i == 1 ? "Phantom" : "")
-  plot_image(fig[i,2], sinograms[:, :, 24, i], title = i == 1 ? "Sinogram" : "")
-  plot_image(fig[i,3], reverse(image_direct[:, :, 24, i]), title = i == 1 ? "BP" : "")
-  plot_image(fig[i,4], reverse(image_filtered[:, :, 24, i]), title = i == 1 ? "Filtered BP" : "")
-  plot_image(fig[i,5], reverse(image_iter[:, :, 24, i]), title = i == 1 ? "Iterative" : "")
+  plot_image(fig[i,1], images[:, :, 12, i], title = i == 1 ? "Phantom" : "")
+  plot_image(fig[i,2], sinograms[:, 12, :, i], title = i == 1 ? "Sinogram" : "")
+  plot_image(fig[i,3], image_direct[:, :, 12, i], title = i == 1 ? "BP" : "")
+  plot_image(fig[i,4], image_filtered[:, :, 12, i], title = i == 1 ? "Filtered BP" : "")
+  plot_image(fig[i,5], image_iter[:, :, 12, i], title = i == 1 ? "Iterative" : "")
 end
 resize_to_layout!(fig)
 fig

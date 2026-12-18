@@ -176,7 +176,8 @@ Systematic exploration of reconstruction parameters:
 
 For a complete reconstruction package implementation:
 
-- `OurRadonReco` - The example package (direct/iterative Radon reconstruction)
+- `OurRadonReco` - The example package (direct/iterative Radon reconstruction with [CTOperators.jl](https://github.com/JuliaImageRecon/CTOperators.jl))
+- [CTReco.jl](https://github.com/JuliaImageRecon/CTReco.jl) - A CT reconstruction package built on AbstractImageReconstruction and CTOperators, early in its development, and a model for packages of other imaging modalities
 - [MPIReco.jl](https://github.com/MagneticParticleImaging/MPIReco.jl) - Implementation for MPI
 
 ### API reference

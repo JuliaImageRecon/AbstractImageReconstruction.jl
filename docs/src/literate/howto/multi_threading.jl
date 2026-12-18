@@ -44,23 +44,26 @@ plan.pre.frames = Int64[]
 online = build(plan)
 frames = [sinograms[:, :, :, i:i] for i = 1:size(sinograms, 4)]
 
-shown = []
-display_frame(image) = push!(shown, image) # an application would display the image here
+shown = Int[]
+display_frame((index, image)) = push!(shown, index) # an application would display the image here
 
 let running = nothing
-  for frame in frames
+  for (index, frame) in enumerate(frames)
     if isready(online)
       running === nothing || display_frame(fetch(running))
-      running = Threads.@spawn reconstruct(online, frame)
+      running = Threads.@spawn (index, reconstruct(online, frame))
     end
     sleep(0.1) # the next frame arrives
   end
   running === nothing || display_frame(fetch(running))
 end
-length(shown)
+shown
 
-# With several threads, frames that arrive during a reconstruction are skipped. With a single thread, the spawned task
-# runs whenever the loop waits for the next frame, so the loop sees a free algorithm each time.
+# The indices of the skipped frames:
+setdiff(1:length(frames), shown)
+
+# `shown` holds the indices of the frames whose reconstructions were displayed. The skipped frames arrived while the
+# algorithm was busy; how many are skipped depends on how fast the reconstruction is compared to the measurement.
 
 # The result of each call belongs to the task that made it. `isready` can change right after it was read; a call made then waits for its turn and is still correct.
 # The order of the turns is the order in which the calls arrive at the algorithm. Tasks started at the same time, for example with `Threads.@spawn`, may arrive in either order.
@@ -81,14 +84,14 @@ function (params::ThreadedIterativeReconstructionParameters)(::Type{<:AbstractIt
   result = similar(data, params.shape..., size(data, 4))
 
   Threads.@threads for i = 1:size(data, 4)
-    solver = createLinearSolver(params.solver, op; iterations = params.iterations, reg = params.reg)
+    solver = createLinearSolver(params.solver, op; AHA = normalOperator(op), iterations = params.iterations, reg = params.reg)
     result[:, :, :, i] = solve!(solver, vec(data[:, :, :, i]))
   end
 
   return result
 end
 
-# While the Radon operator is thread-safe, the normal operator constructed by the solver is not. Therefore, we can reuse the Radon operator but still have to construct new solvers for each task.
+# We reuse the operator in all tasks but construct a solver for each task, since a solver keeps the state of its iteration.
 
 # Our multi-threaded reconstruction can be constructed and used just like the single-threaded one:
 plan.pre.frames = collect(1:size(sinograms, 4))
@@ -97,11 +100,14 @@ plan.reco = RecoPlan(ThreadedIterativeReconstructionParameters, eltype = eltype(
 
 algo = build(plan)
 imag_iter = reconstruct(algo, sinograms)
+
+# The figure shows all five frames at slice `z = 12`, one row per frame: the phantom, the sinogram and the
+# reconstruction with the threaded solver step.
 fig = Figure()
 for i = 1:5
-  plot_image(fig[i,1], reverse(images[:, :, 24, i]))
-  plot_image(fig[i,2], sinograms[:, :, 24, i])
-  plot_image(fig[i,3], reverse(imag_iter[:, :, 24, i]))
+  plot_image(fig[i,1], images[:, :, 12, i])
+  plot_image(fig[i,2], sinograms[:, 12, :, i])
+  plot_image(fig[i,3], imag_iter[:, :, 12, i])
 end
 resize_to_layout!(fig)
 fig

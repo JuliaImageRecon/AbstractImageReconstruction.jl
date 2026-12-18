@@ -1,6 +1,6 @@
 module OurRadonReco
 
-using RadonKA, ImagePhantoms, ImageGeoms, CairoMakie, AbstractImageReconstruction, RegularizedLeastSquares
+using CTOperators, AbstractImageReconstruction, RegularizedLeastSquares
 
 
 include("../../literate/example/1_interface.jl") 

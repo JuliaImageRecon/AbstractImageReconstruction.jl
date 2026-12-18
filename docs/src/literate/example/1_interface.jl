@@ -12,7 +12,7 @@
 
 # For our package we extend these abstract types with our own abstract subtypes:
 using AbstractImageReconstruction
-export AbstractRadonAlgorithm, AbstractRadonParameters, AbstractRadonPreprocessingParameters, AbstractRadonReconstructionParameters, AbstractDirectRadonAlgorithm, AbstractIterativeRadonAlgorithm, RadonPreprocessingParameters # hide
+export AbstractRadonAlgorithm, AbstractRadonParameters, AbstractRadonPreprocessingParameters, AbstractRadonReconstructionParameters, AbstractDirectRadonAlgorithm, AbstractIterativeRadonAlgorithm, RadonPreprocessingParameters, radonoperator # hide
 abstract type AbstractRadonAlgorithm <: AbstractImageReconstructionAlgorithm end
 abstract type AbstractRadonParameters <: AbstractImageReconstructionParameters end
 
@@ -67,6 +67,16 @@ function (params::RadonPreprocessingParameters)(::Type{<:AbstractRadonAlgorithm}
   end
 
   return data
+end
+
+# Both of our reconstructions need the projector of [CTOperators.jl](https://github.com/JuliaImageRecon/CTOperators.jl)
+# for an image of a given shape and a parallel beam with given angles. The number of detector cells `nu` comes from
+# the data; the detector has one row per slice:
+using CTOperators
+function radonoperator(shape::NTuple{3, Int}, angles, nu::Int)
+  image = GridGeometry(shape; center = (0, 0, 0))
+  geometry = parallel_beam(; angles, nu, nv = shape[3], du = 1.0, dv = 1.0)
+  return JosephProjector(image, geometry)
 end
 
 # ## Reconstructing images

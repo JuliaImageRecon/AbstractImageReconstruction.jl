@@ -9,7 +9,7 @@ include("../../literate/example/example_include_all.jl") #hide
 using Observables
 plan = RecoPlan(DirectRadonAlgorithm;
         pre = RecoPlan(RadonPreprocessingParameters; frames = collect(1:3)),
-        reco = RecoPlan(RadonBackprojectionParameters; angles = angles))
+        reco = RecoPlan(RadonBackprojectionParameters; angles = angles, shape = shape))
 
 # You can interact with parameters as if they are "normal" properties of a nested struct, which we shown in previous examples:
 length(plan.pre.frames) == 3

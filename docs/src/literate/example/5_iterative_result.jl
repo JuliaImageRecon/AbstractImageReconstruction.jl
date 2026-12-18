@@ -12,12 +12,19 @@ algo_iter = IterativeRadonAlgorithm(; pre, reco = iter_reco);
 # And apply it to our sinograms:
 imag_iter = reconstruct(algo_iter, sinograms);
 
-# Finally we can visualize the results:
+# The relative error `‖x - x_true‖ / ‖x_true‖` of the reconstruction to the phantoms of the three frames:
+using LinearAlgebra
+norm(imag_iter - images[:, :, :, 1:3]) / norm(images[:, :, :, 1:3])
+
+# The error is lower than that of the filtered back projections on the previous page.
+
+# Each row of the figure shows one frame at slice `z = 12`: the phantom, the sinogram and the iterative reconstruction,
+# whose edges are sharper than those of the filtered back projections.
 fig = Figure()
 for i = 1:3
-  plot_image(fig[i,1], reverse(images[:, :, 24, i]))
-  plot_image(fig[i,2], sinograms[:, :, 24, i])
-  plot_image(fig[i,3], reverse(imag_iter[:, :, 24, i]))
+  plot_image(fig[i,1], images[:, :, 12, i], title = i == 1 ? "Phantom" : "")
+  plot_image(fig[i,2], sinograms[:, 12, :, i], title = i == 1 ? "Sinogram" : "")
+  plot_image(fig[i,3], imag_iter[:, :, 12, i], title = i == 1 ? "CGNR" : "")
 end
 resize_to_layout!(fig)
 fig
@@ -51,11 +58,14 @@ setAll!(plan, dict);
 # Once we have parameterized our plan, we can build the algorithm from it:
 algo_iter = build(plan)
 imag_iter = reconstruct(algo_iter, sinograms)
+
+# The figure shows all five frames at slice `z = 12`, reconstructed with FISTA and an L1 regularization: the phantom,
+# the sinogram and the reconstruction.
 fig = Figure()
 for i = 1:5
-  plot_image(fig[i,1], reverse(images[:, :, 24, i]))
-  plot_image(fig[i,2], sinograms[:, :, 24, i])
-  plot_image(fig[i,3], reverse(imag_iter[:, :, 24, i]))
+  plot_image(fig[i,1], images[:, :, 12, i], title = i == 1 ? "Phantom" : "")
+  plot_image(fig[i,2], sinograms[:, 12, :, i], title = i == 1 ? "Sinogram" : "")
+  plot_image(fig[i,3], imag_iter[:, :, 12, i], title = i == 1 ? "FISTA" : "")
 end
 resize_to_layout!(fig)
 fig

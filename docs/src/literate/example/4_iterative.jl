@@ -1,11 +1,11 @@
 include("../../literate/example/1_interface.jl") #hide
-using RadonKA #hide
-export AbstractIterativeRadonReconstructionParameters, IterativeRadonReconstructionParameters, IterativeRadonAlgorithm, radonoperator #hide
+export AbstractIterativeRadonReconstructionParameters, IterativeRadonReconstructionParameters, IterativeRadonAlgorithm #hide
 
 # # Iterative Reconstruction
 # In this section we implement a more complex iterative reconstruction algorithm. 
 # We will use iterative solvers provided by [RegularizedLeastSquares.jl](https://github.com/JuliaImageRecon/RegularizedLeastSquares.jl). These solvers have a variety of arguments; in this example we will just focus on the parameters for the number of iterations and regularization.
-# Each solver requires either a matrix or a matrix-free linear operator which implements multiplication with a vector as input. We will use [LinearOperatorCollection.jl](https://github.com/JuliaImageRecon/LinearOperatorCollection.jl), which implements a wrapper around RadonKA.
+# Each solver requires either a matrix or a matrix-free linear operator which implements multiplication with a vector as input. The projector of CTOperators is such an operator.
+# The solvers also use the normal operator `adjoint(op) * op`, which `normalOperator` of [LinearOperatorCollection.jl](https://github.com/JuliaImageRecon/LinearOperatorCollection.jl) provides.
 
 
 # ## Defining parameters and processing steps
@@ -22,11 +22,9 @@ abstract type AbstractIterativeRadonReconstructionParameters <: AbstractRadonRec
 end
 # The parameters of this struct can be grouped into three categories. The solver type just specifies which solver to use. The number of iterations and the regularization term could be abstracted into a nested `AbstractRadonParameters` which describes the parameters for the solver. Lastly the shape and angles are required to construct the linear operator.
 
-# We construct the linear operator in a separate function and write the reconstruction step with the operator as a given argument:
-radonoperator(params::AbstractIterativeRadonReconstructionParameters) = RadonOp(params.eltype; shape = params.shape, angles = params.angles)
-
+# We write the reconstruction step with the operator as a given argument. The solver works on vectors, hence `vec` and the reshaping into the result:
 function (params::IterativeRadonReconstructionParameters{T})(::Type{<:AbstractIterativeRadonAlgorithm}, op, data::AbstractArray{T, 4}) where {T}
-  solver = createLinearSolver(params.solver, op; iterations = params.iterations, reg = params.reg)
+  solver = createLinearSolver(params.solver, op; AHA = normalOperator(op), iterations = params.iterations, reg = params.reg)
 
   result = similar(data, params.shape..., size(data, 4))
 
@@ -46,10 +44,10 @@ end
   reco::R
 end
 
-# In `perform` we create the operator and pass it to the reconstruction step:
+# In `perform` we create the operator with the `radonoperator` function of the interface section and pass it to the reconstruction step:
 function AbstractImageReconstruction.perform(algo::IterativeRadonAlgorithm, data::AbstractArray{T, 4}) where {T}
   sinograms = algo.pre(IterativeRadonAlgorithm, data)
-  op = radonoperator(algo.reco)
+  op = radonoperator(algo.reco.shape, algo.reco.angles, size(sinograms, 1))
   return algo.reco(IterativeRadonAlgorithm, op, sinograms)
 end
 

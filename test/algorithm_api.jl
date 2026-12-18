@@ -1,7 +1,7 @@
 @testset "Example" begin
   # The radon example is mostly covered by the Literate.jl examples; this checks that it runs.
   pre = RadonPreprocessingParameters(frames = collect(1:3))
-  algo = DirectRadonAlgorithm(pre = pre, reco = RadonBackprojectionParameters(; angles))
+  algo = DirectRadonAlgorithm(pre = pre, reco = RadonBackprojectionParameters(; angles, shape))
 
   @test isready(algo)
   reco_1 = reconstruct(algo, sinograms)
