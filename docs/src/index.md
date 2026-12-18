@@ -4,23 +4,23 @@
 
 ## Introduction
 
-AbstractImageReconstruction.jl is a Julia package that serves as the core API for medical imaging packages. It provides an interface and type hierarchy to represent and implement image reconstruction algorithms, their parameters and runtime behaviour. In particular, this package serves as the API of the Julia packages [MPIReco.jl](https://github.com/MagneticParticleImaging/MPIReco.jl).
+AbstractImageReconstruction.jl is a Julia package that serves as the core API for medical imaging packages. It provides an interface and type hierarchy to represent and implement image reconstruction algorithms, their parameters and runtime behavior. In particular, this package serves as the API of the Julia packages [MPIReco.jl](https://github.com/MagneticParticleImaging/MPIReco.jl).
 
 The main design idea is:
 
-* Algorithms (`AbstractImageReconstructionAlgorithm`) represent the runnable reconstruction runtime, including runtime state and scheduling.
+* Algorithms (`AbstractImageReconstructionAlgorithm`) are runnable reconstructions. Their fields are their steps and settings, and their `perform` method passes the data through the steps.
 * Parameters (`AbstractImageReconstructionParameters`) represent configurable processing steps. Parameters are callable objects that define how data is processed by an algorithm.
 * Plans (`RecoPlan`) are mutable, serializable blueprints for algorithms and parameters that can be partially specified, inspected, modified, and built into concrete algorithms.
 
-Algorithms can be extended either by defining new parameter types (new processing steps) for existing algorithms, or by introducing new algorithm structs when different state or runtime behaviour is required.
+Algorithms can be extended either by defining new parameter types (new processing steps) for existing algorithms, or by introducing new algorithm structs when a different sequence of steps is required.
 
 ## Features
 
 * Reconstruction control flow defined with multiple dispatch on extensible and exchangeable type hierarchies
-* Separation of data processing (callable parameter objects) and reconstruction runtime (algorithms, scheduling, locking, channels)
+* Separation of data processing (callable parameter objects) and running (algorithms that run calls one at a time, first in, first out)
 * Storing, loading, and manipulating of reconstruction algorithms with (partially) specified parameters via `RecoPlan`
-* Attaching callbacks to parameter changes with ` Observables.jl`
-* Various generic utilities such as transparent caching of intermediate reconstruction results
+* Observing and linking parameters of plans with `Observables.jl`
+* Parameter sweeps and other generic utilities
 
 ## Installation
 
@@ -32,9 +32,9 @@ Pkg.add("AbstractImageReconstruction")
 
 AbstractImageReconstruction is not intended to be used alone, but together with an image reconstruction package that implements the provided interface, such as [MPIReco.jl](https://github.com/MagneticParticleImaging/MPIReco.jl).
 
-## Usage (End-User)
+## Using a reconstruction package
 
-The actual construction of reconstruction algorithms depends on the implementation of the reconstruction package. The documentation of AbstractImageReconstruction is mainly focused fr developers. Users of packages implemented with this interface will be able to perform reconstructions as follows:
+The actual construction of reconstruction algorithms depends on the implementation of the reconstruction package. The documentation of AbstractImageReconstruction mainly covers implementing such packages. With a package implemented with this interface, reconstructions can be performed as follows:
 
 ```julia
 using AbstractImageReconstruction, MPIReco
@@ -50,41 +50,41 @@ An algorithm can be transformed into a `RecoPlan`. These are mutable and transpa
 
 ```julia
 plan = toPlan(algo)
-savePlan(MPIReco, "Example", plan)
-plan = loadPlan(MPIReco, "Example", [MPIReco, RegularizedLeastSquares, MPIFiles])
+savePlan("example.toml", plan)
+plan = loadPlan("example.toml", [MPIReco, RegularizedLeastSquares, MPIFiles])
 
 algo2 = build(plan)
-algo == algo2 # true
+image2 = reconstruct(algo2, raw)
 ```
 
 Unlike concrete algorithm instances, a `RecoPlan` may still be missing certain values of its properties. Furthermore, they can encode the structure of an image reconstruction algorithm without concrete parameterization. This allows users to preconfigure image reconstruction templates.
 
-It is also possible to attach listeners to `RecoPlan` properties using `Observables.jl`, which call user-specified functions when they are changed. This allows specific `RecoPlans` to provide smart default parameter choices or embedding a plan into a GUI.
+Properties of a `RecoPlan` are set by name, by path and by keywords, and errors name the property they concern. Each property has an `Observable` from `Observables.jl`, which calls listeners when it changes, and links derive a property from others while it is not set. This allows plans to provide default choices that depend on other parameters, and a GUI to show and edit a plan.
 
-## Usage (Package Developer)
+## Implementing a reconstruction package
 
-Package developers create reconstruction packages by implementing types that extend `AbstractImageReconstructionAlgorithm` and `AbstractImageReconstructionParameters`. This separation provides flexibility for different reconstruction strategies.
+A reconstruction package implements types that extend `AbstractImageReconstructionAlgorithm` and `AbstractImageReconstructionParameters`. This separation provides flexibility for different reconstruction strategies.
 
 ### Overview
 
-- **Algorithms** (`AbstractImageReconstructionAlgorithm`): Handle runtime behavior (state, locking, channels, scheduling)
-- **Parameters** (`AbstractImageReconstructionParameters`): Handle data processing via callable interface (`param(algo, inputs...)`)
+- **Algorithms** (`AbstractImageReconstructionAlgorithm`): Combine steps and settings and run them with `perform`
+- **Parameters** (`AbstractImageReconstructionParameters`): Handle data processing via callable interface (`param(AlgorithmType, inputs...)`)
 - **RecoPlans**: Mutable, serializable blueprints for algorithms and parameters
 
-Algorithms can be extended either by defining new parameter types (new processing steps) for existing algorithms, or by introducing new algorithm structs when different state or runtime behaviour is required.
+Algorithms can be extended either by defining new parameter types (new processing steps) for existing algorithms, or by introducing new algorithm structs when a different sequence of steps is required.
 
-### Getting Started
+### Getting started
 
-Most of the remaining documentation of the package is presented in the form a simple radon based image reconstruction package.
+Most of the remaining documentation of the package is presented in the form of a simple Radon-based image reconstruction package.
 
-### Core Concepts
+### Core concepts
 
-#### Algorithms and Parameters
+#### Algorithms and parameters
 
 Algorithms and parameters have a clear separation of concerns:
 
-- **Algorithms** handle runtime behavior (state, locking, channels, scheduling)
-- **Parameters** handle data processing via callable interface (`param(algo, inputs...)`)
+- **Algorithms** are structs whose fields are steps and settings. Their `perform` method passes the inputs through the steps. `reconstruct` runs the calls on one algorithm one at a time, first in, first out.
+- **Parameters** handle data processing via callable interface (`param(AlgorithmType, inputs...)`). Steps receive the type of the algorithm without its type parameters.
 
 Parameters can be composed using the `@chain` macro to create processing pipelines. See [Interface](generated/example/1_interface.md) for implementation details.
 
@@ -95,44 +95,35 @@ Parameters can be composed using the `@chain` macro to create processing pipelin
 - Can be partially specified (templates for reconstruction)
 - Supports property modification and recursive setting
 - Customizable serialization to TOML with type preservation via StructUtils.jl
-- Shared caches across algorithms built from the same plan
 
 See [Iterative Reconstruction Result](generated/example/5_iterative_result.md) for RecoPlan usage examples.
 
-### Implementation Guide
+### Implementing algorithms
 
-#### Essential Macros
+#### Essential macros
 
 The package provides macros to reduce boilerplate:
 
 - `@parameter` - Define parameter structs with keyword constructors and validation
 - `@chain` - Chain multiple processing steps sequentially
-- `@reconstruction` - Define algorithms with automatic interface implementation (put!, take!, lock, etc.)
+- `@reconstruction` - Define algorithms with constructors and the hidden internals that `reconstruct` needs
 
 See the [API](API/api.md) for complete documentation of these macros.
 
-#### Required Interface
+#### Required interface
 
-When implementing custom algorithms without the provided macros, you must implement:
+Every algorithm implements:
 
-- `Base.put!(algo, inputs...)` - Submit input data for reconstruction
-- `Base.take!(algo)` - Retrieve the reconstructed result
-- `Base.lock(algo)`, `Base.unlock(algo)` - Synchronization primitives
-- `Base.isready(algo)`, `Base.wait(algo)` - Status and blocking
-- `AbstractImageReconstruction.parameter(algo)` - Access algorithm's main parameter
+- `AbstractImageReconstruction.perform(algo, inputs...)` - The reconstruction, called by `reconstruct`
 
-Algorithms should implement FIFO behavior: each `put!` call stores one result that is retrieved by the corresponding `take!`.
+When implementing custom algorithms without the provided macros, you must also implement:
 
-### Advanced Topics
+- `AbstractImageReconstruction.internals(algo)` - Return the `AlgorithmInternals` that the algorithm holds
+- A keyword constructor over the fields, which `build` uses
 
-#### Caching
+Optionally, `AbstractImageReconstruction.prepare(algo)` computes results after `build` constructed the algorithm.
 
-Transparent caching of processing results via `ProcessResultCache`:
-
-- Avoids unnecessary recomputations when parameters change
-- Shared across algorithms built from the same plan
-- LRU strategy automatic cache eviction
-- See [Caching](generated/howto/caching.md) for details
+### Advanced topics
 
 #### Serialization
 
@@ -144,34 +135,38 @@ Save and load plans as TOML files:
 - Plans as templates for repeated reconstructions
 - See [Serialization](generated/howto/serialization.md) and [Storage](generated/howto/storage.md)
 
-#### Observables
+#### Setting properties
 
-Reactive programming for interactive applications:
+- Set properties by name, by path (`setpath!`) and with keywords (`setAll!`), flat or nested
+- Errors are `PlanError`s with the path of the property
+- See [Setting Properties](generated/howto/setting.md)
 
-- Attach callbacks to plan property changes with `Observables.on`
-- Link properties with `LinkedPropertyListener` (e.g., derive one parameter from another)
-- Connect callbacks to interactive GUI applications for generic reconstructon UIs
-- See [Observables](generated/howto/observables.md)
+#### Observing and linking properties
 
-#### Custom Constructors
+- Attach listeners to properties with `Observables.on`, by name or by path
+- Derive a property from others with `link!` while it is not set
+- Connect listeners to interactive applications for generic reconstruction UIs
+- See [Observing and Linking Properties](generated/howto/observing.md)
 
-Advanced initialization patterns:
+#### Custom constructors and preparation
 
-- `@init` hook for simple post-construction setup
-- Custom constructors for type-dependent initialization
-- Validation and logging during initialization
-- See [Custom Constructors](generated/howto/constructors.md)
+Advanced construction patterns:
 
-#### Multi-Threading
+- `@validate` blocks for checking the fields of an algorithm
+- `prepare` for computing results after `build`
+- Custom constructors for type-dependent construction
+- See [Custom Constructors and Preparation](generated/howto/constructors.md)
+
+#### Multi-threading
 
 Control parallel execution strategies:
 
-- Algorithms are stateful with locking interfaces
+- Calls on one algorithm run one at a time, first in, first out, and each call gets its own result
+- `isready` and `wait` for online reconstructions that skip frames while busy
 - Parallelization at algorithm level (separate instances) or processing step level
-- Thread safety considerations for stateful algorithms
 - See [Multi-Threading](generated/howto/multi_threading.md)
 
-#### Parameter Sweeps
+#### Parameter sweeps
 
 Systematic exploration of reconstruction parameters:
 
@@ -181,14 +176,15 @@ Systematic exploration of reconstruction parameters:
 - Zipped sweeps with `Iterators.zip` for parallel parameter iteration
 - See [Parameter Sweeps](generated/howto/sweeps.md)
 
-### Complete Examples
+### Complete examples
 
 For a complete reconstruction package implementation:
 
-- `OurRadonReco` - The example package (direct/iterative Radon reconstruction)
+- `OurRadonReco` - The example package (direct/iterative Radon reconstruction with [CTOperators.jl](https://github.com/JuliaImageRecon/CTOperators.jl))
+- [CTReco.jl](https://github.com/JuliaImageRecon/CTReco.jl) - A CT reconstruction package built on AbstractImageReconstruction and CTOperators, early in its development, and a model for packages of other imaging modalities
 - [MPIReco.jl](https://github.com/MagneticParticleImaging/MPIReco.jl) - Implementation for MPI
 
-### API Reference
+### API reference
 
 See the [API](API/api.md) section for complete documentation of:
 - All public functions and types

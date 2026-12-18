@@ -1,15 +1,14 @@
 include("../../literate/example/1_interface.jl") #hide
-using RadonKA #hide
-export AbstractIterativeRadonReconstructionParameters, IterativeRadonReconstructionParameters, IterativeRadonParameters, IterativeRadonAlgorithm #hide
+export AbstractIterativeRadonReconstructionParameters, IterativeRadonReconstructionParameters, IterativeRadonAlgorithm #hide
 
 # # Iterative Reconstruction
 # In this section we implement a more complex iterative reconstruction algorithm. 
-# We will use iterative solvers provided by [RegularizedLeastSquares.jl](https://github.com/JuliaImageRecon/RegularizedLeastSquares.jl). These solver feature a variety of arguments, in this example we will just focus on the parameters for the number of iterations and regularization.
-# Each solver requires either a matrix or a matrix-free linear operator which implements multiplication with a vector as input. We will use [LinearOperatorCollection.jl](https://github.com/JuliaImageRecon/LinearOperatorCollection.jl), which implements a wrapper around RadonKA.
+# We will use iterative solvers provided by [RegularizedLeastSquares.jl](https://github.com/JuliaImageRecon/RegularizedLeastSquares.jl). These solvers have a variety of arguments; in this example we will just focus on the parameters for the number of iterations and regularization.
+# Each solver requires either a matrix or a matrix-free linear operator which implements multiplication with a vector as input. The projector of CTOperators is such an operator.
+# The solvers also use the normal operator `adjoint(op) * op`, which `normalOperator` of [LinearOperatorCollection.jl](https://github.com/JuliaImageRecon/LinearOperatorCollection.jl) provides.
 
-# For this example, we will further assume that the construction of this operator is costly and should be done only once. This means our algorithm will be stateful and has to store the operator.
 
-# ## Parameters and Processing
+# ## Defining parameters and processing steps
 # We will start by defining the parameters for the algorithm and the processing steps. Afterwards we can implement the algorithm itself. Since we will use the same preprocessing as for the direct reconstruction, we can reuse the parameters and processing steps and jump directly to the iterative parameters:
 using RegularizedLeastSquares, LinearOperatorCollection
 abstract type AbstractIterativeRadonReconstructionParameters <: AbstractRadonReconstructionParameters end
@@ -21,11 +20,11 @@ abstract type AbstractIterativeRadonReconstructionParameters <: AbstractRadonRec
   shape::NTuple{N, Int64}
   angles::Vector{Float64}
 end
-# The parameters of this struct can be grouped into three categories. The solver type just specifies which solver to use. The number of iterations and the regularization term could be abstracted into a nested `AbstractRadonParameter` which describe the parameters for the solver. Lastly the shape and angles are required to construct the linear operator.
+# The parameters of this struct can be grouped into three categories. The solver type just specifies which solver to use. The number of iterations and the regularization term could be abstracted into a nested `AbstractRadonParameters` which describes the parameters for the solver. Lastly the shape and angles are required to construct the linear operator.
 
-# Since we want to construct the linear operator only once, we will write the `process` method with the operator as a given argument:
+# We write the reconstruction step with the operator as a given argument. The solver works on vectors, hence `vec` and the reshaping into the result:
 function (params::IterativeRadonReconstructionParameters{T})(::Type{<:AbstractIterativeRadonAlgorithm}, op, data::AbstractArray{T, 4}) where {T}
-  solver = createLinearSolver(params.solver, op; iterations = params.iterations, reg = params.reg)
+  solver = createLinearSolver(params.solver, op; AHA = normalOperator(op), iterations = params.iterations, reg = params.reg)
 
   result = similar(data, params.shape..., size(data, 4))
 
@@ -36,33 +35,21 @@ function (params::IterativeRadonReconstructionParameters{T})(::Type{<:AbstractIt
   return result
 end
 
-# Later we need to define to create the operator and pass it to this `process` method.
+# Keeping the operator separate from the solver step makes it possible to reuse an operator for several reconstructions, for example when only the number of iterations changes.
 
-# ## Algorithm
-# Similar to the direct reconstruction algorithm, we want our iterative algorithm to accept both preprocessing and reconstruction parameters. We will encode this in a new type:
-@parameter struct IterativeRadonParameters{P<:AbstractRadonPreprocessingParameters, R<:AbstractIterativeRadonReconstructionParameters} <: AbstractRadonParameters 
+# ## Defining the algorithm
+# Similar to the direct reconstruction algorithm, we want our iterative algorithm to accept both preprocessing and reconstruction parameters:
+@reconstruction struct IterativeRadonAlgorithm{P <: AbstractRadonPreprocessingParameters, R <: AbstractIterativeRadonReconstructionParameters} <: AbstractIterativeRadonAlgorithm
   pre::P
   reco::R
 end
-# Instead of defining essentially the same struct again, we could also define a more generic one and specify the supported reconstruction parameter as type constraints in the algorithm constructor.
 
-# Unlike the direct reconstruction algorithm, the iterative algorithm has to store the linear operator. We will store it as a field in the algorithm type in an initialization step:
-@reconstruction mutable struct IterativeRadonAlgorithm{D <: IterativeRadonParameters} <: AbstractIterativeRadonAlgorithm
-  @parameter parameter::D
-  op::Union{Nothing, AbstractLinearOperator} = nothing
-
-  @init function createOperator(algo)
-    params = algo.parameter.reco
-    algo.op = RadonOp(params.eltype; shape = params.shape, angles = params.angles)
-  end
-end
-# If our algorithms require more complex initial state or parametric types, we can also create custom constructors. See the API for more information.
-
-# Next we implement the our manual chain method for our reconstruction parameters and an algorithm instance. This allows us to access the operator and pass it to the reconstruction step:
-function (params::IterativeRadonParameters{P, R})(algo::IterativeRadonAlgorithm, data::AbstractArray{T, 4}) where {T, P<:AbstractRadonPreprocessingParameters, R<:AbstractIterativeRadonReconstructionParameters}
-  data = params.pre(algo, data)
-  return params.reco(algo, algo.op, data)
+# In `perform` we create the operator with the `radonoperator` function of the interface section and pass it to the reconstruction step:
+function AbstractImageReconstruction.perform(algo::IterativeRadonAlgorithm, data::AbstractArray{T, 4}) where {T}
+  sinograms = algo.pre(IterativeRadonAlgorithm, data)
+  op = radonoperator(algo.reco.shape, algo.reco.angles, size(sinograms, 1))
+  return algo.reco(IterativeRadonAlgorithm, op, sinograms)
 end
 
-# Our algorithm is not type stable. To fix this, we would need to know the element type of the sinograms during construction. Which is possible with a different parameterization of the algorithm. We will not do this here.
-# Often times the performance impact of this is negligible as the critical sections are in the preprocessing or the iterative solver, especially since we still dispatch on the operator.
+# Algorithms have no state fields: every field is a step or a setting. The operator is computed from the parameters in each call.
+# If our algorithms require parametric types that the keyword constructor cannot infer, we can also create custom constructors. See the how-to on custom constructors for more information.

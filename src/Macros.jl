@@ -8,33 +8,33 @@ struct FieldSpec
   name::Symbol
   type::Any # something or notspecified
   default::Any # something or notspecified
+  doc::Any # docstring expression or nothing
 end
 
-function FieldSpec(ex; name = notspecified, type = notspecified, isconst = false, isatomic = false, default = notspecified)
-    if Meta.isexpr(ex, :macrocall) && ex.args[1] == Symbol("@atomic")
-      isatomic = true
-      ex = ex.args[3]
-    end
-    
-    if Meta.isexpr(ex, :const)
-        isconst = true
-        ex = ex.args[1]
-    end
-    if Meta.isexpr(ex, :(=))
-        default = ex.args[2]
-        ex = ex.args[1]
-    end
-    if ex isa Symbol
-        name = ex
-    elseif Meta.isexpr(ex, :(::))
-        name, type = ex.args
-    else
-        return nothing
-    end
-    name = Meta.isexpr(name, :escape) ? name.args[1] : name
-    return FieldSpec(isconst, isatomic, name, type, default)
+function FieldSpec(ex; name = notspecified, type = notspecified, isconst = false, isatomic = false,
+                   default = notspecified, doc = nothing)
+  if Meta.isexpr(ex, :macrocall) && ex.args[1] == Symbol("@atomic")
+    isatomic = true
+    ex = ex.args[3]
+  end
+  if Meta.isexpr(ex, :const)
+    isconst = true
+    ex = ex.args[1]
+  end
+  if Meta.isexpr(ex, :(=))
+    default = ex.args[2]
+    ex = ex.args[1]
+  end
+  if ex isa Symbol
+    name = ex
+  elseif Meta.isexpr(ex, :(::))
+    name, type = ex.args
+  else
+    return nothing
+  end
+  name = Meta.isexpr(name, :escape) ? name.args[1] : name
+  return FieldSpec(isconst, isatomic, name, type, default, doc)
 end
-
 
 function expr(spec::FieldSpec)
   field = spec.type === notspecified ? spec.name : :($(spec.name)::$(spec.type))
@@ -51,552 +51,211 @@ function kw(spec::FieldSpec)
   return spec.default === notspecified ? spec.name : Expr(:kw, spec.name, spec.default)
 end
 
-export @reconstruction
-"""
-    ReconstructionSpec
+isdocstring(item) = item isa String || Meta.isexpr(item, :string)
 
-Internal specification for algorithm definition. Can be created manually or via macro.
 """
-struct ReconstructionSpec
+    StructSpec
+
+Internal specification of a struct defined with `@parameter`, `@chain` or `@reconstruction`.
+"""
+struct StructSpec
   name::Symbol
-  type_params::Vector
-  abstract_base::Union{Symbol, Expr}
-  parameter::FieldSpec
-  state_fields::Vector{FieldSpec}
-  init_hook::Union{Expr, Nothing}
+  type_params::Vector{Any}
+  abstract_base::Any
+  ismutable::Bool
+  fields::Vector{FieldSpec}
+  validate_body::Union{Expr, Nothing}
 end
 
 function _full_type_expr(name::Symbol, type_params)
   isempty(type_params) ? :($name) : :($name{$(type_params...)})
 end
 
-_filter_hash_fields(field_syms::Vector{Symbol}) = filter(s -> !startswith(String(s), "_"), field_syms)
-
-function _hash_fields(spec::ReconstructionSpec)
-  syms = Symbol[spec.parameter.name]
-  push!(syms, (f.name for f in spec.state_fields)...)
-  return _filter_hash_fields(syms)
-end
-
-struct ParameterSpec
-  name::Symbol
-  type_params::Vector
-  abstract_base::Union{Symbol, Expr}
-  ismutable::Bool
-  fields::Vector{FieldSpec}
-  validate_body::Union{Expr, Nothing}
-end
-
-struct ChainSpec
-  name::Symbol
-  type_params::Vector{Any}
-  abstract_base::Union{Symbol, Expr}
-  ismutable::Bool
-  fields::Vector{FieldSpec}
-  validate_body::Union{Expr, Nothing}
-end
-
-function _hash_fields(spec::ParameterSpec)
-  syms = Symbol[f.name for f in spec.fields]
-  return _filter_hash_fields(syms)
-end
-
-function _hash_fields(spec::ChainSpec)
-  syms = Symbol[f.name for f in spec.fields]
-  return _filter_hash_fields(syms)
-end
-
-
-function _build_hash_method(spec)
-  fields = _hash_fields(spec)
-
-  # If there are no fields left after filtering, we still hash the type name.
-  field_steps = Any[]
-  for f in fields
-    push!(field_steps,
-      :(h = hash(x.$f, h))
-    )
-  end
-
-  return :(
-    function Base.hash(x::$(spec.name), h::UInt64)
-      h = hash(typeof(x), h)
-      $(field_steps...)
-      return h
-    end
-  )
-end
-
-function define_algorithm(spec::ReconstructionSpec; generate_constructor::Bool=true, generate_hash::Bool=false)
-  struct_fields = [
-    expr(spec.parameter),
-    [expr(field) for field in spec.state_fields]...,
-    Expr(:const, :(_channel::Channel{Any})),
-  ]
-  
-  # Build struct definition
-  algo_name_expr = _full_type_expr(spec.name, spec.type_params)
-  
-  struct_def = :(
-    mutable struct $(algo_name_expr) <: $(spec.abstract_base)
-      $(struct_fields...)
-    end
-  )
-
-  struct_def = :($Base.@__doc__ $struct_def)
-  
-  ctor = if generate_constructor
-    field_defaults = [field.default for field in spec.state_fields]
-    
-    ctor_init = :(
-      algo = $(spec.name)(
-        parameter,
-        $(field_defaults...),
-        Channel{Any}(Inf))
-    )
-    
-    init_call = if spec.init_hook !== nothing
-      :($(spec.init_hook)(algo))
-    else
-      :()
-    end
-
-    :(
-      function $(spec.name)(parameter)
-        $ctor_init
-        $init_call
-        return algo
-      end
-    )
-  else
-    :()
-  end
-  
-  interface_methods = [
-    _build_put_method(spec),
-    _build_take_method(spec),
-    _build_isready_method(spec),
-    _build_wait_method(spec),
-    _build_lock_method(spec),
-    _build_unlock_method(spec),
-    _build_parameter_accessor(spec),
-  ]
-
-  hash_method = generate_hash ? _build_hash_method(spec) : :()
-  
-  return quote
-    $struct_def
-    $ctor
-    $(interface_methods...)
-    $hash_method
-  end
-end
-
-function _build_put_method(spec::ReconstructionSpec)
-  algo_type = spec.name
-  param_name = spec.parameter.name
-
-  
-  put_body = quote
-    lock(algo) do
-      # Execute the algorithm
-      result = algo.$param_name(algo, inputs...)      
-      put!(algo._channel, result)
-    end
-  end
-  
-  return :(
-    function Base.put!(algo::$(algo_type), inputs...)
-      $put_body
-    end
-  )
-end
-
-
-function _build_take_method(spec::ReconstructionSpec)
-  algo_type = spec.name
-  
-  take_body = :(return Base.take!(algo._channel))
-  
-  return :(
-    function Base.take!(algo::$(algo_type))
-      $take_body
-    end
-  )
-end
-
-function _build_isready_method(spec::ReconstructionSpec)
-  algo_type = spec.name
-  return :(
-    Base.isready(algo::$(algo_type)) = isready(algo._channel)
-  )
-end
-
-function _build_wait_method(spec::ReconstructionSpec)
-  algo_type = spec.name
-  return :(
-    Base.wait(algo::$(algo_type)) = wait(algo._channel)
-  )
-end
-
-function _build_lock_method(spec::ReconstructionSpec)
-  algo_type = spec.name
-  return :(
-    Base.lock(algo::$(algo_type)) = lock(algo._channel)
-  )
-end
-
-function _build_unlock_method(spec::ReconstructionSpec)
-  algo_type = spec.name
-  return :(
-    Base.unlock(algo::$(algo_type)) = unlock(algo._channel)
-  )
-end
-
-function _build_parameter_accessor(spec::ReconstructionSpec)
-  algo_type = spec.name
-  param_name = spec.parameter.name
-  return :(
-    AbstractImageReconstruction.parameter(algo::$(algo_type)) = algo.$param_name
-  )
-end
-
-function parse_algorithm_spec(head::Union{Symbol, Expr}, body::Expr; generate_constructor::Bool = true, kwargs...)
-  # Check if there's an explicit base type
-  if Meta.isexpr(head, :<:)
-    algo_head = head.args[1]
-    abstract_base = head.args[2]
-  else
-    algo_head = head
-    abstract_base = :(AbstractImageReconstructionAlgorithm)
-  end
-  
-  # Extract algorithm name and type parameters
-  if Meta.isexpr(algo_head, :curly)
-    name = Symbol(algo_head.args[1])
-    type_params = algo_head.args[2:end]
-  else
-    name = Symbol(algo_head)
-    type_params = []
-  end
-  
-  # Parse body
-  parameter = nothing
-  state_fields = FieldSpec[]
-  init_hook = nothing
-
-  for item in body.args
-    item isa LineNumberNode && continue
-
-    if Meta.isexpr(item, :macrocall)
-      macro_name = item.args[1]
-
-      if macro_name == Symbol("@parameter")
-        param_spec = item.args[3]
-        parameter = FieldSpec(param_spec; isconst = true)
-      elseif macro_name == Symbol("@init")
-        init_hook = item.args[3]
-      elseif macro_name == Symbol("@atomic")
-        # Try to parse as a field definition
-        result = FieldSpec(item)
-        if !isnothing(result)
-          push!(state_fields, result)
-        end
-      else
-        @warn "Unexpected macro call $macro_name"
-      end
-    elseif item isa Symbol || item isa Expr
-      # Try to parse as a field definition
-      result = FieldSpec(item)
-      if !isnothing(result)
-        push!(state_fields, result)
-      end
-    end
-  end
-
-  if isnothing(parameter)
-    error("@parameter required in @algorithm")
-  end
-
-  for field in state_fields
-    if field.default === notspecified && generate_constructor
-      error("Field '$(field.name)' has no default value. " *
-            "Provide a default and use @init for custom initialization or provide a custom constructor.")
-    end
-  end
-  
-  return ReconstructionSpec(
-    name,
-    type_params,
-    abstract_base,
-    parameter,
-    state_fields, 
-    init_hook)
-end
-
-"""
-    @reconstruction [constructor={true, false}] [hash={true, false}] struct AlgoName{P <: Params} <: AbstractBase
-      @parameter parameter::P
-      field::Type = default
-      field = default
-      @init hook!(algo)
-    end
-
-Define a reconstruction algorithm struct with all boilerplate automatically generated.
-
-The `@reconstruction` macro generates:
-- A mutable struct with algorithm infrastructure fields (channel for FIFO buffering)
-- A simple constructor that accepts only the parameter (if `constructor=true`)
-- Implementation of all interface methods: `put!`, `take!`, `isready`, `wait`, `lock`, `unlock`
-- A `hash` method (if `hash=true`)
-
-# Configuration Options
-
-- `constructor=true` (default) - Auto-generate a simple constructor
-- `constructor=false` - No constructor generated (write custom constructor)
-- `hash=true` (default) - Generate a `hash` method
-- `hash=false` - Do not generate a `hash` method
-
-# Syntax
-
-## Required
-- `@parameter parameter::ParameterType` - The main parameter field (immutable)
-
-## Optional State Fields
-- `field::Type = default` - Typed field with default value
-- `field = default` - Untyped field with default value
-
-## Optional Hooks
-- `@init hook!(algo)` - Custom initialization hook after construction
-
-# Examples
-
-```julia
-# Simple algorithm with default constructor
-@reconstruction mutable struct MyAlgorithm <: AbstractImageReconstructionAlgorithm
-  @parameter params::MyParameters
-  state::Vector{Float64} = Float64[]
-  counter::Int = 0
-end
-
-# Algorithm with custom initialization
-@reconstruction mutable struct AlgorithmWithInit <: CustomBase
-  @parameter params::MyParameters
-  cache::Dict{String, Any} = Dict()
-
-  @init function setup!(algo::AlgorithmWithInit)
-    algo.cache["initialized"] = true
-  end
-end
-
-# Algorithm without auto-generated constructor
-@reconstruction constructor=false mutable struct CustomConstructorAlgorithm
-  @parameter params::MyParameters
-  state::Vector{Float64}
-end
-function CustomConstructorAlgorithm(params)
-  # Custom initialization logic
-  state = ...
-  algo = CustomConstructorAlgorithm(params, state, @reconstruction_internals CustomConstructorAlgorithm)
-  # ... more setup ...
-  return algo
-end
-```
-"""
-macro reconstruction(ex...)
-  if isempty(ex)
-    error("@reconstruction requires a struct definition")
-  end
-  
-  generate_constructor = true
-  generate_hash = true
-  struct_expr = ex[end]
-  
-  for i in 1:(length(ex) - 1)
-    if ex[i] isa Expr && ex[i].head == :(=)
-      key = ex[i].args[1]
-      val = ex[i].args[2]
-      
-      if key == :constructor && val isa Bool
-        generate_constructor = val
-      elseif key == :hash && val isa Bool
-        generate_hash = val
-      else
-        error(
-          "Configuration should be of form:\n" *
-          "* `constructor=true` or `constructor=false`\n" *
-          "* `hash=true` or `hash=false`\n" *
-          "got `", ex[i], "`",
-        )
-      end
-    else
-      error(
-        "Configuration should be of form: `key=value`\n" *
-        "got `", ex[i], "`",
-      )
-    end
-  end
-  
+function parse_struct_spec(macroname::String, struct_expr, root::Type)
   if !Meta.isexpr(struct_expr, :struct)
-    error("@reconstruction must be applied to a struct definition")
+    throw(ArgumentError("$macroname must be applied to a struct definition"))
   end
-  
-  algo_head = struct_expr.args[2]
-  body_block = struct_expr.args[3]
-  
-  spec = parse_algorithm_spec(algo_head, body_block; generate_constructor, generate_hash)
-  
-  return esc(define_algorithm(spec; generate_constructor, generate_hash))
-end
+  ismutable = struct_expr.args[1]
+  head = struct_expr.args[2]
+  body = struct_expr.args[3]
 
-export @reconstruction_internals
-macro reconstruction_internals(type_name)
-  return :((Channel{Any}(Inf),)...)
-end
-
-export @parameter
-function _build_struct_definition(spec::Union{ParameterSpec, ChainSpec})
-    # Build full type expr: Name or Name{T...}
-  full_type_expr = _full_type_expr(spec.name, spec.type_params)
-
-  # Struct head: Name{...} <: AbstractImageReconstructionParameters (or custom base)
-  struct_head = :( $full_type_expr <: $(spec.abstract_base) )
-
-  # Struct definition
-  struct_def = if spec.ismutable 
-    :(
-      mutable struct $struct_head
-        $(expr.(spec.fields)...)
-      end
-    )
-  else
-    :(
-      struct $struct_head
-        $(expr.(spec.fields)...)
-      end
-    )
-  end
-
-  # Make docstrings work (magically?), based on Base.@kwdef
-  return :($Base.@__doc__ $struct_def)
-end
-
-function _build_validation_method(spec::Union{ParameterSpec, ChainSpec})
-  validation_method = :()
-  if !isnothing(spec.validate_body)
-    validate_block = spec.validate_body
-    # Pre-bind fields: field = params.field
-    prelude = [:( $(fields.name) = params.$(fields.name) ) for fields in spec.fields]
-
-    validation_method = :(
-      function AbstractImageReconstruction.validate!(params::$(spec.name))
-        $(prelude...)
-        $(validate_block.args...)
-        return params
-      end
-    )
-  end
-  return validation_method
-end
-
-function _build_kwarg_constructor(spec::Union{ParameterSpec, ChainSpec}; generate_constructor::Bool=true)
-  if !generate_constructor
-    return :()
-  end
-
-  kwargs = [kw(field) for field in spec.fields]
-
-  # Empty fields result in stackoverflow
-  if isempty(kwargs)
-    return :()
-  end
-
-  kw_constructor = :(
-    function $(spec.name)(;$(kwargs...))
-      _param = $(spec.name)($((f.name for f in spec.fields)...))
-      validate!(_param)
-      return _param
-    end
-  )  
-  return kw_constructor
-end
-
-function parse_parameter_spec(head::Union{Symbol, Expr},
-                              body::Expr,
-                              ismutable::Bool)
   # Head: Name{...} or Name{...} <: Base
   if Meta.isexpr(head, :<:)
-    type_head    = head.args[1]
+    type_head = head.args[1]
     abstract_base = head.args[2]
   else
-    type_head    = head
-    abstract_base = :(AbstractImageReconstructionParameters)
+    type_head = head
+    abstract_base = root
   end
 
-  # Name + type params
   if Meta.isexpr(type_head, :curly)
-    name        = Symbol(type_head.args[1])
-    type_params = type_head.args[2:end]
+    name = Symbol(type_head.args[1])
+    type_params = Any[type_head.args[2:end]...]
   else
-    name        = Symbol(type_head)
+    name = Symbol(type_head)
     type_params = Any[]
   end
 
-  # Split body into fields + optional @validate
-  fields   = FieldSpec[]
+  fields = FieldSpec[]
   validate_body = nothing
-
+  doc = nothing
   for item in body.args
     item isa LineNumberNode && continue
-    if Meta.isexpr(item, :macrocall) 
-      macro_name = item.args[1]
-      if macro_name == Symbol("@validate")
-        validate_body = item.args[3]
-      else
-        @warn "Unexpected macro call $macro_name"
-      end
+    if isdocstring(item)
+      doc = item
+    elseif Meta.isexpr(item, :macrocall) && item.args[1] == Symbol("@validate")
+      validate_body = item.args[3]
+    elseif Meta.isexpr(item, :macrocall) && item.args[1] != Symbol("@atomic")
+      @warn "Unexpected macro call $(item.args[1]) in $macroname struct $name"
     elseif item isa Symbol || item isa Expr
-      result = FieldSpec(item)
-      if !isnothing(result)
-        push!(fields, result)
+      field = FieldSpec(item; doc)
+      if !isnothing(field)
+        push!(fields, field)
       end
+      doc = nothing
     end
   end
 
-  return ParameterSpec(
-    name,
-    type_params,
-    abstract_base,
-    ismutable,
-    fields,
-    validate_body,
+  return StructSpec(name, type_params, abstract_base, ismutable, fields, validate_body)
+end
+
+# Resolve the name of a supertype expression in `mod` if possible
+function resolve_base(mod::Module, base)
+  base isa Type && return base
+  head = Meta.isexpr(base, :curly) ? base.args[1] : base
+  if head isa Symbol || Meta.isexpr(head, :.)
+    try
+      value = Core.eval(mod, head)
+      return value isa Type ? value : nothing
+    catch
+      return nothing
+    end
+  end
+  return nothing
+end
+
+function supertype_error(macroname, name, base, root)
+  return ArgumentError("supertype $base of $name given to $macroname is not a subtype of $root")
+end
+
+# Check the supertype at macro expansion if it can be resolved, otherwise when the definition runs
+function _build_supertype_check(mod::Module, macroname::String, spec::StructSpec, root::Type)
+  base = spec.abstract_base
+  resolved = resolve_base(mod, base)
+  if !isnothing(resolved)
+    resolved <: root || throw(supertype_error(macroname, spec.name, base, root))
+    return :()
+  end
+  head = Meta.isexpr(base, :curly) ? base.args[1] : base
+  return :(
+    $head isa Type && $head <: $root ||
+      throw($supertype_error($macroname, $(QuoteNode(spec.name)), $(QuoteNode(base)), $root))
   )
 end
 
-function define_parameter(spec::ParameterSpec; generate_constructor::Bool=true, generate_hash::Bool=false)
-  if !generate_constructor
-    fields_with_defaults = [f.name for f in spec.fields if f.default !== notspecified]
-    if !isempty(fields_with_defaults)
-      @warn "Fields with default values ($fields_with_defaults) will not be available " *
-            "via keyword arguments when constructor=false. Handle defaults in your custom constructor."
+function parse_options(macroname::String, options)
+  generate_constructor = true
+  for option in options
+    if Meta.isexpr(option, :(=)) && option.args[1] == :constructor && option.args[2] isa Bool
+      generate_constructor = option.args[2]
+    else
+      throw(ArgumentError("$macroname options are of the form `constructor=true` or `constructor=false`, " *
+                          "got `$option`"))
     end
   end
+  return generate_constructor
+end
 
-  struct_def = _build_struct_definition(spec)
-  validation_method = _build_validation_method(spec)
-  kw_constructor = _build_kwarg_constructor(spec; generate_constructor)
-  hash_method = generate_hash ? _build_hash_method(spec) : :()
-  
-  return quote
-    $struct_def
-    $kw_constructor
-    $validation_method
-    $hash_method
+function _field_exprs(spec::StructSpec)
+  result = Any[]
+  for field in spec.fields
+    isnothing(field.doc) || push!(result, field.doc)
+    push!(result, expr(field))
+  end
+  return result
+end
+
+function _build_struct_definition(spec::StructSpec, extra_fields = Any[])
+  full_type_expr = _full_type_expr(spec.name, spec.type_params)
+  struct_head = :($full_type_expr <: $(spec.abstract_base))
+  body = Expr(:block, _field_exprs(spec)..., extra_fields...)
+  struct_def = Expr(:struct, spec.ismutable, struct_head, body)
+  # Make docstrings work, based on Base.@kwdef
+  return :($Base.@__doc__ $struct_def)
+end
+
+function _build_validation_method(spec::StructSpec)
+  isnothing(spec.validate_body) && return :()
+  validate_block = spec.validate_body
+  # Pre-bind fields: field = params.field
+  prelude = [:($(field.name) = params.$(field.name)) for field in spec.fields]
+  return :(
+    function $AbstractImageReconstruction.validate!(params::$(spec.name))
+      $(prelude...)
+      $(validate_block.args...)
+      return params
+    end
+  )
+end
+
+function _build_kwarg_constructor(spec::StructSpec)
+  # A constructor without keywords would overwrite the positional one
+  isempty(spec.fields) && return :()
+  kwargs = [kw(field) for field in spec.fields]
+  return :(
+    function $(spec.name)(; $(kwargs...))
+      _value = $(spec.name)($((field.name for field in spec.fields)...))
+      $AbstractImageReconstruction.validate!(_value)
+      return _value
+    end
+  )
+end
+
+# Text of a default as written in the definition
+function defaulttext(ex)
+  ex isa Expr && return string(Base.remove_linenums!(copy(ex)))
+  ex isa Union{Symbol, QuoteNode} && return string(ex)
+  return repr(ex)
+end
+
+# Record the defaults of the fields for printing plans, see `fielddefaults`
+function _build_fielddefaults(spec::StructSpec)
+  entries = [Expr(:kw, field.name, defaulttext(field.default)) for field in spec.fields if field.default !== notspecified]
+  value = isempty(entries) ? :(NamedTuple()) : Expr(:tuple, Expr(:parameters, entries...))
+  return :($AbstractImageReconstruction.fielddefaults(::Type{<:$(spec.name)}) = $value)
+end
+
+# Record the docstrings of the fields, see `fielddoc`
+function _build_fielddocs(spec::StructSpec)
+  entries = [Expr(:kw, field.name, field.doc) for field in spec.fields if !isnothing(field.doc)]
+  isempty(entries) && return :()
+  return :($AbstractImageReconstruction.fielddocs(::Type{<:$(spec.name)}) = $(Expr(:tuple, Expr(:parameters, entries...))))
+end
+
+function _warn_defaults(spec::StructSpec)
+  fields_with_defaults = [field.name for field in spec.fields if field.default !== notspecified]
+  if !isempty(fields_with_defaults)
+    @warn "Fields with default values ($fields_with_defaults) are not available as keyword arguments " *
+          "when constructor=false. Handle defaults in your custom constructor."
   end
 end
 
+function define_parameter(mod::Module, macroname::String, spec::StructSpec; generate_constructor::Bool = true)
+  generate_constructor || _warn_defaults(spec)
+  return quote
+    $(_build_supertype_check(mod, macroname, spec, AbstractImageReconstructionParameters))
+    $(_build_struct_definition(spec))
+    $(generate_constructor ? _build_kwarg_constructor(spec) : :())
+    $(generate_constructor ? _build_fielddefaults(spec) : :())
+    $(_build_validation_method(spec))
+    $(_build_fielddocs(spec))
+  end
+end
+
+export @parameter
 """
-    @parameter [constructor={true,false}] [hash={true,false}] (mutable) struct Name{...} <: AbstractImageReconstructionParameters
+    @parameter [constructor={true,false}] (mutable) struct Name{...} <: AbstractImageReconstructionParameters
+      "Optional field docstring"
       field1::Type1 [= default1]
       field2::Type2 [= default2]
       ...
@@ -612,15 +271,19 @@ The `@parameter` macro generates:
 - A struct with the specified fields
 - A keyword constructor for easy instantiation: `Name(field1=val1, field2=val2)` with (optional) validation
 - A `validate!` function for parameter validation (if `@validate` is used)
+- Records of the defaults and docstrings of the fields, which printing a plan and [`fielddoc`](@ref) show (defaults
+  only with the generated constructor, see [`fielddefaults`](@ref AbstractImageReconstruction.fielddefaults))
 
-# Configuration Options
+A given supertype must be a subtype of `AbstractImageReconstructionParameters`.
+
+# Configuration options
 
 - `constructor=true` (default) - Auto-generate a keyword constructor
 - `constructor=false` - No keyword constructor generated (write custom constructor)
-- **Note**: When using `constructor=false` with fields that have default values (e.g., `field::Int = 10`), those defaults are NOT available via keyword arguments. Handle defaults in your custom constructor.
-- **Note**: When using `constructor=false` with `@validate`, you must manually call `validate!` in your custom constructor.
-- `hash=true` (default) - Generate a `hash` method for the parameter type
-- `hash=false` - Do not generate a `hash` method
+- **Note**: When using `constructor=false` with fields that have default values (e.g., `field::Int = 10`), those
+  defaults are not available as keyword arguments. Handle defaults in your custom constructor.
+- **Note**: When using `constructor=false` with `@validate`, you must manually call `validate!` in your custom
+  constructor.
 
 # Syntax
 
@@ -628,7 +291,7 @@ The `@parameter` macro generates:
 - `field::Type` - Required field with type annotation
 - `field::Type = default` - Optional field with default value
 
-## Optional Validation
+## Optional validation
 - `@validate` - Block of validation assertions
 
 # Examples
@@ -660,144 +323,43 @@ end
 ```
 """
 macro parameter(ex...)
-  if isempty(ex)
-    error("@parameter requires a struct definition")
-  end
-  generate_constructor = true
-  generate_hash = true
-  struct_expr = ex[end]
-
-  for i in 1:(length(ex) - 1)
-    if ex[i] isa Expr && ex[i].head == :(=)
-      key = ex[i].args[1]
-      val = ex[i].args[2]
-      if key == :constructor && val isa Bool
-        generate_constructor = val
-      elseif key == :hash && val isa Bool
-        generate_hash = val
-      else
-        error(
-          "Configuration should be of form:\n" *
-          "* `constructor=true` or `constructor=false`\n" *
-          "* `hash=true` or `hash=false`\n" *
-          "got `", ex[i], "`",
-        )
-      end
-    else
-      error(
-        "Configuration should be of form: `key=value`\n" *
-        "got `", ex[i], "`",
-      )
-    end
-  end
-
-  if !Meta.isexpr(struct_expr, :struct)
-    error("@parameter must be applied to a struct definition")
-  end
-
-  ismutable  = struct_expr.args[1]
-  head_expr  = struct_expr.args[2]
-  body_block = struct_expr.args[3]
-
-  spec = parse_parameter_spec(head_expr, body_block, ismutable)
-  return esc(define_parameter(spec; generate_constructor, generate_hash))
+  isempty(ex) && throw(ArgumentError("@parameter requires a struct definition"))
+  generate_constructor = parse_options("@parameter", ex[1:end-1])
+  spec = parse_struct_spec("@parameter", ex[end], AbstractImageReconstructionParameters)
+  return esc(define_parameter(__module__, "@parameter", spec; generate_constructor))
 end
 
-function parse_chain_spec(head::Union{Symbol, Expr},
-                          body::Expr,
-                          ismutable::Bool)
-  # Head: Name{...} or Name{...} <: Base
-  if Meta.isexpr(head, :<:)
-    type_head    = head.args[1]
-    abstract_base = head.args[2]
-  else
-    type_head    = head
-    abstract_base = :(AbstractImageReconstructionParameters)
-  end
+function define_chain(mod::Module, spec::StructSpec; generate_constructor::Bool = true)
+  isempty(spec.fields) && throw(ArgumentError("@chain struct $(spec.name) needs at least one step"))
+  definition = define_parameter(mod, "@chain", spec; generate_constructor)
 
-  # Name + type params
-  if Meta.isexpr(type_head, :curly)
-    name        = Symbol(type_head.args[1])
-    type_params = type_head.args[2:end]
-  else
-    name        = Symbol(type_head)
-    type_params = Any[]
-  end
-
-  fields   = FieldSpec[]
-  validate_body = nothing
-
-  for item in body.args
-    item isa LineNumberNode && continue
-    if Meta.isexpr(item, :macrocall) 
-      macro_name = item.args[1]
-      if macro_name == Symbol("@validate")
-        validate_body = item.args[3]
-      else
-        @warn "Unexpected macro call $macro_name"
-      end
-    elseif item isa Symbol || item isa Expr
-      result = FieldSpec(item)
-      if !isnothing(result)
-        push!(fields, result)
-      end
-    end
-  end
-
-  return ChainSpec(
-    name,
-    type_params,
-    abstract_base,
-    ismutable,
-    fields,
-    validate_body
-  )
-end
-
-function define_chain(spec::ChainSpec; generate_constructor::Bool=true, generate_hash::Bool=false)
-  if !generate_constructor
-    fields_with_defaults = [f.name for f in spec.fields if f.default !== notspecified]
-    if !isempty(fields_with_defaults)
-      @warn "Fields with default values ($fields_with_defaults) will not be available " *
-            "via keyword arguments when constructor=false. Handle defaults in your custom constructor."
-    end
-  end
-
-  struct_def = _build_struct_definition(spec)
-  validation_method = _build_validation_method(spec)
-  kw_constructor = _build_kwarg_constructor(spec; generate_constructor)
-  hash_method = generate_hash ? _build_hash_method(spec) : :()
-
+  steps = [:(result = param.$(field.name)(algo, result)) for field in spec.fields[2:end]]
+  first_step = first(spec.fields).name
   chain_method = :(
-    function (param::$(spec.name))(algo::AbstractImageReconstructionAlgorithm, inputs...)
-      result = param.$(first(spec.fields).name)(algo, inputs...)
-      $((:(result = param.$(field.name)(algo, result)) for field in spec.fields[2:end])...)
+    function (param::$(spec.name))(algo::$AbstractImageReconstructionAlgorithm, inputs...)
+      result = param.$first_step(algo, inputs...)
+      $(steps...)
       return result
     end
   )
-
   chain_method_pure = :(
-    function (param::$(spec.name))(algo::Type{<:AbstractImageReconstructionAlgorithm}, inputs...)
-      result = param.$(first(spec.fields).name)(algo, inputs...)
-      $((:(result = param.$(field.name)(algo, result)) for field in spec.fields[2:end])...)
+    function (param::$(spec.name))(algo::Type{<:$AbstractImageReconstructionAlgorithm}, inputs...)
+      result = param.$first_step(algo, inputs...)
+      $(steps...)
       return result
     end
   )
 
   return quote
-    $struct_def
-    $kw_constructor
-    $validation_method
+    $definition
     $chain_method
     $chain_method_pure
-    $hash_method
   end
 end
 
 export @chain
-
 """
-    @chain [constructor={true,false}] [hash={true,false}] struct Name{...} <: AbstractImageReconstructionParameters
+    @chain [constructor={true,false}] struct Name{...} <: AbstractImageReconstructionParameters
       step1::P1 [= default1]
       step2::P2 [= default2]
       ...
@@ -811,30 +373,33 @@ The `@chain` macro generates:
 - A keyword constructor for easy instantiation
 - A `validate!` function (if `@validate` is used)
 - Call methods that chain the step parameters sequentially
+- Records of the defaults and docstrings of the fields, as `@parameter` does
 
 When called, the composite parameter executes each step in order:
 ```julia
 result = params.step1(algo, inputs...)
-result = params.step2(algo, result...)
+result = params.step2(algo, result)
 ...
 return result
 ```
 
-# Configuration Options
+A given supertype must be a subtype of `AbstractImageReconstructionParameters`.
+
+# Configuration options
 
 - `constructor=true` (default) - Auto-generate a keyword constructor
 - `constructor=false` - No keyword constructor generated (write custom constructor)
-- **Note**: When using `constructor=false` with fields that have default values (e.g., `step::Params = Params()`), those defaults are NOT available via keyword arguments. Handle defaults in your custom constructor.
-- **Note**: When using `constructor=false` with `@validate`, you must manually call `validate!` in your custom constructor.
-- `hash=true` (default) - Generate a `hash` method for the parameter type
-- `hash=false` - Do not generate a `hash` method
+- **Note**: When using `constructor=false` with fields that have default values (e.g., `step::Params = Params()`),
+  those defaults are not available as keyword arguments. Handle defaults in your custom constructor.
+- **Note**: When using `constructor=false` with `@validate`, you must manually call `validate!` in your custom
+  constructor.
 
 # Syntax
 
 ## Required
 - `step1::P1` - First processing step parameter type
 - `step2::P2` - Second processing step parameter type
-- Each field should be a parameter type that implements `(param, algo, inputs...)`
+- Each field should be a parameter type that implements `(param::P)(algo, inputs...)`
 
 ## Optional
 - `@validate` - Block of validation assertions
@@ -864,45 +429,119 @@ end
 ```
 """
 macro chain(ex...)
-  if isempty(ex)
-    error("@chain requires a struct definition")
-  end
-  generate_constructor = true
-  generate_hash = true
-  struct_expr = ex[end]
+  isempty(ex) && throw(ArgumentError("@chain requires a struct definition"))
+  generate_constructor = parse_options("@chain", ex[1:end-1])
+  spec = parse_struct_spec("@chain", ex[end], AbstractImageReconstructionParameters)
+  return esc(define_chain(__module__, spec; generate_constructor))
+end
 
-  for i in 1:(length(ex) - 1)
-    if ex[i] isa Expr && ex[i].head == :(=)
-      key = ex[i].args[1]
-      val = ex[i].args[2]
-      if key == :constructor && val isa Bool
-        generate_constructor = val
-      elseif key == :hash && val isa Bool
-        generate_hash = val
-      else
-        error(
-          "Configuration should be of form:\n" *
-          "* `constructor=true` or `constructor=false`\n" *
-          "* `hash=true` or `hash=false`\n" *
-          "got `", ex[i], "`",
-        )
-      end
-    else
-      error(
-        "Configuration should be of form: `key=value`\n" *
-        "got `", ex[i], "`",
-      )
+function define_algorithm(mod::Module, spec::StructSpec; generate_constructor::Bool = true)
+  generate_constructor || _warn_defaults(spec)
+  for field in spec.fields
+    if field.name == :_internals
+      throw(ArgumentError("field name `_internals` of @reconstruction struct $(spec.name) is reserved"))
     end
   end
+  internals_field = spec.ismutable ? Expr(:const, :(_internals::$AlgorithmInternals)) :
+                                     :(_internals::$AlgorithmInternals)
 
-  if !Meta.isexpr(struct_expr, :struct)
-    error("@chain must be applied to a struct definition")
+  constructors = if generate_constructor
+    names = [field.name for field in spec.fields]
+    quote
+      function $(spec.name)($(names...))
+        return $(spec.name)($(names...), $AlgorithmInternals())
+      end
+      $(_build_kwarg_constructor(spec))
+      $(_build_fielddefaults(spec))
+    end
+  else
+    :()
   end
 
-  ismutable  = struct_expr.args[1]
-  head_expr  = struct_expr.args[2]
-  body_block = struct_expr.args[3]
+  return quote
+    $(_build_supertype_check(mod, "@reconstruction", spec, AbstractImageReconstructionAlgorithm))
+    $(_build_struct_definition(spec, Any[internals_field]))
+    $constructors
+    $(_build_validation_method(spec))
+    $(_build_fielddocs(spec))
+    $AbstractImageReconstruction.internals(algo::$(spec.name)) = getfield(algo, :_internals)
+  end
+end
 
-  spec = parse_chain_spec(head_expr, body_block, ismutable)
-  return esc(define_chain(spec; generate_constructor, generate_hash))
+export @reconstruction
+"""
+    @reconstruction [constructor={true, false}] (mutable) struct AlgoName{...} <: AbstractBase
+      "Optional field docstring"
+      step::StepType
+      setting::Type = default
+      ...
+      @validate begin
+        ...
+      end
+    end
+
+Define a reconstruction algorithm. An algorithm is written like a [`@chain`](@ref) parameter: its fields are its steps
+and settings, with any names and types. Its reconstruction is the method
+[`perform`](@ref AbstractImageReconstruction.perform), which passes the steps the algorithm type without type
+parameters:
+
+```julia
+function AbstractImageReconstruction.perform(algo::AlgoName, data)
+  measurement = algo.pre(AlgoName, data)
+  return algo.solver(AlgoName, measurement)
+end
+```
+
+The macro generates:
+- The struct with one hidden field `_internals::AlgorithmInternals`. Fields starting with `_` are not properties of
+  plans.
+- A keyword constructor over the visible fields with their defaults, which calls `validate!`, and a positional
+  constructor over the visible fields. Both create fresh internals.
+- `AbstractImageReconstruction.internals(algo)`.
+- A `validate!` method (if `@validate` is used).
+- Records of the defaults and docstrings of the fields, which printing a plan and [`fielddoc`](@ref) show (defaults
+  only with the generated constructors).
+
+A given supertype must be a subtype of `AbstractImageReconstructionAlgorithm`.
+
+# Configuration options
+
+- `constructor=true` (default) - Generate the keyword and positional constructors
+- `constructor=false` - No constructors generated. A custom constructor passes `@reconstruction_internals AlgoName`
+  (or `AlgorithmInternals()`) for the hidden field.
+
+# Examples
+
+```julia
+@reconstruction struct IterativeReconstruction{Pre, Solver} <: AbstractImageReconstructionAlgorithm
+  pre::Pre
+  solver::Solver
+  iterations::Int = 10
+end
+
+# Algorithm with a custom constructor
+@reconstruction constructor=false struct ScaledAlgorithm{T <: AbstractFloat} <: AbstractImageReconstructionAlgorithm
+  factor::T
+end
+function ScaledAlgorithm(; factor = 1.0, precision = Float64)
+  return ScaledAlgorithm{precision}(precision(factor), @reconstruction_internals ScaledAlgorithm)
+end
+```
+"""
+macro reconstruction(ex...)
+  isempty(ex) && throw(ArgumentError("@reconstruction requires a struct definition"))
+  generate_constructor = parse_options("@reconstruction", ex[1:end-1])
+  spec = parse_struct_spec("@reconstruction", ex[end], AbstractImageReconstructionAlgorithm)
+  return esc(define_algorithm(__module__, spec; generate_constructor))
+end
+
+export @reconstruction_internals
+"""
+    @reconstruction_internals AlgoName
+
+Create the value of the hidden field of an algorithm defined with `@reconstruction constructor=false`, for use in a
+custom constructor: `AlgoName(fields..., @reconstruction_internals AlgoName)`.
+"""
+macro reconstruction_internals(type_name)
+  return :($AlgorithmInternals())
 end

@@ -1,8 +1,8 @@
-# API for Solvers
+# API Reference
 This page contains documentation of the public API of the AbstractImageReconstruction. In the Julia
 REPL one can access this documentation by entering the help mode with `?`
 
-## Algorithm and Parameters
+## Algorithms and Parameters
 
 ```@docs
 AbstractImageReconstruction.AbstractImageReconstructionAlgorithm
@@ -10,25 +10,48 @@ AbstractImageReconstruction.AbstractImageReconstructionParameters
 AbstractImageReconstruction.@reconstruction
 AbstractImageReconstruction.@parameter
 AbstractImageReconstruction.@chain
-AbstractImageReconstruction.reconstruct
 AbstractImageReconstruction.validate!
 ```
 
-The above macros and functions are all that is required to implement when using the provided macros. For custom structs without the macros, it's also necessary to implement the following functions:
+## Running Algorithms
 
 ```@docs
-Base.put!(::AbstractImageReconstructionAlgorithm, ::Any)
-Base.take!(::AbstractImageReconstructionAlgorithm)
-Base.lock(::AbstractImageReconstructionAlgorithm)
-Base.unlock(::AbstractImageReconstructionAlgorithm)
+AbstractImageReconstruction.reconstruct
+AbstractImageReconstruction.perform
+AbstractImageReconstruction.prepare
+AbstractImageReconstruction.algorithmtype
 Base.isready(::AbstractImageReconstructionAlgorithm)
 Base.wait(::AbstractImageReconstructionAlgorithm)
-AbstractImageReconstruction.parameter
+Base.lock(::Any, ::AbstractImageReconstructionAlgorithm)
+```
+
+Algorithms defined without `@reconstruction` hold an `AlgorithmInternals` and implement `internals`:
+
+```@docs
+AbstractImageReconstruction.AlgorithmInternals
+AbstractImageReconstruction.internals
+AbstractImageReconstruction.@reconstruction_internals
+```
+
+## Caching
+
+```@docs
+AbstractImageReconstruction.@cached
+AbstractImageReconstruction.byidentity
+AbstractImageReconstruction.bycontents
+AbstractImageReconstruction.cachekey
+AbstractImageReconstruction.AbstractModality
+AbstractImageReconstruction.modality
+AbstractImageReconstruction.cachesize!
+Base.empty!(::Union{RecoPlan, AbstractImageReconstructionAlgorithm}, ::Symbol)
+AbstractImageReconstruction.emptycaches!
+AbstractImageReconstruction.cacheinfo
 ```
 
 ## RecoPlan
 
 ```@docs
+AbstractImageReconstruction.RecoPlan
 AbstractImageReconstruction.toPlan
 AbstractImageReconstruction.build
 Base.propertynames(::RecoPlan)
@@ -38,8 +61,34 @@ Base.setproperty!(::RecoPlan, ::Symbol, ::Any)
 AbstractImageReconstruction.setAll!
 AbstractImageReconstruction.clear!
 Base.ismissing(::RecoPlan, ::Symbol)
+AbstractImageReconstruction.isderived
+Base.copy(::RecoPlan)
+AbstractImageReconstruction.PlanError
+AbstractImageReconstruction.fielddoc
+AbstractImageReconstruction.fielddefaults
+```
+
+### Paths
+
+```@docs
+AbstractImageReconstruction.getpath
+AbstractImageReconstruction.setpath!
+AbstractImageReconstruction.pathto
+```
+
+### Observing and linking
+
+```@docs
 Observables.on(::Any, ::RecoPlan, ::Symbol)
+Observables.on(::Any, ::RecoPlan, ::Union{AbstractString, AbstractVector})
 Observables.off(::RecoPlan, ::Symbol, ::Any)
+AbstractImageReconstruction.link!
+AbstractImageReconstruction.unlink!
+```
+
+### Serialization and tree
+
+```@docs
 AbstractImageReconstruction.RecoPlanStyle
 AbstractImageReconstruction.CustomPlanStyle
 AbstractImageReconstruction.savePlan
@@ -53,8 +102,6 @@ AbstractImageReconstruction.parentproperties
 ## Miscellaneous
 
 ```@docs
-AbstractImageReconstruction.LinkedPropertyListener
-AbstractImageReconstruction.ProcessResultCache
 AbstractImageReconstruction.toKwargs(::AbstractImageReconstructionParameters)
 AbstractImageReconstruction.fromKwargs
 

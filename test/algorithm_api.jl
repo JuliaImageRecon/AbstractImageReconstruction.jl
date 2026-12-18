@@ -1,627 +1,524 @@
-@testset "API" begin
-  # Partially testing if radon example is constructed correctly
-  # These things are mostly covered by Literate.jl examples
+@testset "Example" begin
+  # The radon example is mostly covered by the Literate.jl examples; this checks that it runs.
   pre = RadonPreprocessingParameters(frames = collect(1:3))
-  back_reco = RadonBackprojectionParameters(;angles)
-  algo = DirectRadonAlgorithm(DirectRadonParameters(pre, back_reco))
+  algo = DirectRadonAlgorithm(pre = pre, reco = RadonBackprojectionParameters(; angles, shape))
 
-  @test parameter(algo) isa DirectRadonParameters
-
-  # High-level reco
-  @test isready(algo) == false
-  reco_1 = reconstruct(algo, sinograms)
-  @test isready(algo) == false
-
-  # Put!/take!
-  put!(algo, sinograms)
   @test isready(algo)
-  reco_2 = take!(algo)
+  reco_1 = reconstruct(algo, sinograms)
+  @test isready(algo)
+  @test size(reco_1, 4) == 3
+
+  reco_2 = reconstruct(build(toPlan(algo)), sinograms)
   @test isapprox(reco_1, reco_2)
 end
 
-
-
 @testset "@reconstruction" begin
 
-  Base.@kwdef struct TestParameters <: AbstractTestParameters
-    value::Float64 = 1.0
-    iterations::Int64 = 100
-  end
-
-  Base.@kwdef struct AnotherParameters <: AbstractTestParameters
-    name::String = "test"
-  end
-
-  @testset "Basic algorithm definition" begin
-    @reconstruction mutable struct SimpleAlgorithm <: AbstractTestBase
-      @parameter parameter::TestParameters
+  @testset "Immutable algorithm without type parameters" begin
+    @reconstruction struct ApiFixedAlgo <: AbstractTestBase
+      factor::Float64 = 2.0
+      offset::Int
     end
-    
-    # Check struct exists
-    @test @isdefined SimpleAlgorithm
-    
-    # Check constructor works
-    params = TestParameters(value=2.0)
-    algo = SimpleAlgorithm(params)
-    
-    # Check fields exist
-    @test hasfield(SimpleAlgorithm, :parameter)
-    @test hasfield(SimpleAlgorithm, :_channel)
-    @test algo.parameter === params
+    AIR.perform(algo::ApiFixedAlgo, x) = algo.factor * x + algo.offset
+
+    @test !ismutabletype(ApiFixedAlgo)
+    @test supertype(ApiFixedAlgo) === AbstractTestBase
+
+    # Keyword constructor with defaults
+    algo = ApiFixedAlgo(offset = 1)
+    @test algo.factor == 2.0
+    @test algo.offset == 1
+    @test ApiFixedAlgo(factor = 3.0, offset = 2).factor == 3.0
+    # Fields without default are required keywords
+    @test_throws UndefKeywordError ApiFixedAlgo()
+    @test_throws UndefKeywordError ApiFixedAlgo(factor = 1.0)
+
+    # Positional constructor over the visible fields
+    algo_pos = ApiFixedAlgo(3.0, 4)
+    @test algo_pos.factor == 3.0
+    @test algo_pos.offset == 4
+
+    # One hidden field holding the internals
+    @test fieldnames(ApiFixedAlgo) == (:factor, :offset, :_internals)
+    @test fieldtype(ApiFixedAlgo, :_internals) === AIR.AlgorithmInternals
+    @test AIR.internals(algo) isa AIR.AlgorithmInternals
+    # Both constructors create fresh internals
+    @test AIR.internals(algo) !== AIR.internals(ApiFixedAlgo(offset = 1))
+    @test AIR.internals(algo_pos) !== AIR.internals(ApiFixedAlgo(3.0, 4))
+
+    # Immutable
+    @test_throws Exception (algo.factor = 5.0)
+
+    @test reconstruct(algo, 3) == 7.0
   end
 
-  @testset "Documented  @reconstruction algorithm" begin
-    """
-        Docstring to describe what algorithm is for
-    """
-    @reconstruction mutable struct DocumentedAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
+  @testset "Mutable algorithm" begin
+    @reconstruction mutable struct ApiMutableAlgo <: AbstractTestBase
+      factor::Float64 = 1.0
+      name::String = "mutable"
     end
-    
-    # Check struct exists
-    @test @isdefined DocumentedAlgo
+    AIR.perform(algo::ApiMutableAlgo, x) = algo.factor * x
+
+    @test ismutabletype(ApiMutableAlgo)
+    algo = ApiMutableAlgo()
+    @test algo.name == "mutable"
+    @test reconstruct(algo, 2.0) == 2.0
+    algo.factor = 3.0
+    @test algo.factor == 3.0
+    @test reconstruct(algo, 2.0) == 6.0
+    @test ApiMutableAlgo(5.0, "positional").name == "positional"
   end
 
-  @testset "Nested Parametric algorithm definition" begin
-    abstract type ParametricBase{P} <: AbstractTestBase end
-    @reconstruction struct ParametricAlgo{P} <: ParametricBase{P}
-      @parameter parameter::P
+  @testset "Type parameters" begin
+    @reconstruction struct ApiGenericAlgo{A, B <: Real} <: AbstractTestBase
+      a::A
+      b::B = 1
     end
-    @test @isdefined ParametricBase
+    AIR.perform(algo::ApiGenericAlgo, x) = (algo.a, algo.b * x)
 
-    params = TestParameters(value=2.0)
-    algo = ParametricAlgo(params)
-    @test algo.parameter === params
+    algo = ApiGenericAlgo(a = "x")
+    @test algo isa ApiGenericAlgo{String, Int}
+    @test algo.b == 1
+    algo_pos = ApiGenericAlgo(:y, 2.0)
+    @test algo_pos isa ApiGenericAlgo{Symbol, Float64}
+    @test reconstruct(algo_pos, 3) == (:y, 6.0)
+    @test AIR.internals(algo) isa AIR.AlgorithmInternals
+    @test_throws Exception ApiGenericAlgo(a = 1, b = "not real")
+  end
+
+  @testset "Mutable algorithm with type parameters" begin
+    @reconstruction mutable struct ApiMutableGenericAlgo{S} <: AbstractTestBase
+      step::S
+      scale::Float64 = 1.0
+    end
+    algo = ApiMutableGenericAlgo(step = 1)
+    @test algo isa ApiMutableGenericAlgo{Int}
+    algo.step = 2
+    algo.scale = 0.5
+    @test algo.step == 2
+    @test algo.scale == 0.5
+  end
+
+  @testset "Parametric supertype" begin
+    abstract type ApiParametricBase{P} <: AbstractTestBase end
+    @reconstruction struct ApiParametricAlgo{P} <: ApiParametricBase{P}
+      step::P
+    end
+    algo = ApiParametricAlgo(step = 1.0)
+    @test algo isa ApiParametricBase{Float64}
   end
 
   @testset "No supertype" begin
-    @reconstruction mutable struct NoBaseAlgorithm
-      @parameter parameter::TestParameters
+    @reconstruction struct ApiNoBaseAlgo
+      value::Int = 1
     end
-
-    @test @isdefined NoBaseAlgorithm
-    
-    # Check constructor works
-    params = TestParameters(value=2.0)
-    algo = NoBaseAlgorithm(params)
-    @test algo isa AbstractImageReconstructionAlgorithm
+    @test ApiNoBaseAlgo() isa AbstractImageReconstructionAlgorithm
+    @test supertype(ApiNoBaseAlgo) === AbstractImageReconstructionAlgorithm
   end
 
-  @testset "State fields with defaults and different types" begin
-    @reconstruction mutable struct AlgoWithDefaults <: AbstractTestBase
-      @parameter parameter::TestParameters
-      cache::Dict{String, Any} = Dict()
-      optional_state::Int = 42
-      name::String = "algorithm"
-    end
-    
-    params = TestParameters()
-    algo = AlgoWithDefaults(params)
-    
-    @test algo.cache == Dict()
-    @test algo.optional_state == 42
-    @test algo.name == "algorithm"
+  @testset "No fields" begin
+    @reconstruction struct ApiEmptyAlgo <: AbstractTestBase end
+    AIR.perform(::ApiEmptyAlgo) = :empty
+    algo = ApiEmptyAlgo()
+    @test algo isa ApiEmptyAlgo
+    @test AIR.internals(algo) isa AIR.AlgorithmInternals
+    @test reconstruct(algo) == :empty
   end
 
-  @testset "@init" begin
-    @reconstruction mutable struct AlgoWithInit <: AbstractTestBase
-      @parameter parameter::TestParameters
-      value::Union{Nothing, Int64} = nothing
+  @testset "Docstrings" begin
+    """
+        ApiDocumentedAlgo
 
-      @init function foo(algo::AlgoWithInit)
-        algo.value = 42
-      end
+    Docstring of the documented algorithm.
+    """
+    @reconstruction struct ApiDocumentedAlgo <: AbstractTestBase
+      "Docstring of a field."
+      factor::Float64 = 1.0
+      "Docstring of another field."
+      offset::Int
     end
-    
-    params = TestParameters()
-    algo = AlgoWithInit(params)
-    @test algo.value == 42
+
+    @test fieldnames(ApiDocumentedAlgo) == (:factor, :offset, :_internals)
+    @test ApiDocumentedAlgo(offset = 2).factor == 1.0
+    @test occursin("Docstring of the documented algorithm", string(@doc ApiDocumentedAlgo))
   end
 
-  @testset "Generic algorithm with type parameter" begin
-    @reconstruction struct GenericAlgorithm{P <: AbstractTestParameters} <: AbstractTestBase
-      @parameter parameter::P
-    end
-    
-    @test @isdefined GenericAlgorithm
-    
-    # Can construct with different parameter types
-    params1 = TestParameters(value=1.0)
-    algo1 = GenericAlgorithm(params1)
-    @test algo1.parameter === params1
-    
-    params2 = AnotherParameters(name="test")
-    algo2 = GenericAlgorithm(params2)
-    @test algo2.parameter === params2
-  end
-
-  @testset "put! and take! interface" begin
-    @reconstruction mutable struct InterfaceAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-    end
-    
-    # Define a simple process method
-    function (params::TestParameters)(algo::InterfaceAlgo, input)
-      return input * params.value
-    end
-    
-    params = TestParameters(value=2.0)
-    algo = InterfaceAlgo(params)
-    
-    # put! should work
-    @test_nowarn put!(algo, 5.0)
-    
-    # take! should retrieve the result
-    result = take!(algo)
-    @test result == 10.0
-  end
-
-  @testset "isready and wait" begin
-    @reconstruction mutable struct SyncAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-    end
-    
-    function (params::TestParameters)(algo::SyncAlgo, input)
-      return input + params.value
-    end
-    
-    params = TestParameters(value=1.0)
-    algo = SyncAlgo(params)
-    
-    @test !isready(algo)
-    
-    put!(algo, 5.0)
-    @test isready(algo)
-    
-    take!(algo)
-    @test !isready(algo)
-  end
-
-  @testset "lock and unlock" begin
-    @reconstruction mutable struct LockAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-    end
-    
-    function process(algo::LockAlgo, params::TestParameters, inputs...)
-      return inputs[1]
-    end
-    
-    params = TestParameters()
-    algo = LockAlgo(params)
-    
-    # lock/unlock should work
-    @test_nowarn lock(algo)
-    @test_nowarn unlock(algo)
-    
-    # lock with function
-    result = Ref(0)
-    lock(algo) do
-      result[] = 42
-    end
-    @test result[] == 42
-  end
-
-  @testset "parameter accessor" begin
-    @reconstruction mutable struct ParamAccessAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-    end
-    
-    params = TestParameters(value=3.14)
-    algo = ParamAccessAlgo(params)
-    
-    retrieved_params = parameter(algo)
-    @test retrieved_params === params
-    @test retrieved_params.value == 3.14
-  end
-
-  @testset "Channel FIFO behavior" begin
-    @reconstruction mutable struct FIFOAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-    end
-    
-    function (params::TestParameters)(algo::FIFOAlgo, input)
-      return input
-    end
-    
-    params = TestParameters()
-    algo = FIFOAlgo(params)
-    
-    # Queue multiple items
-    put!(algo, 1)
-    put!(algo, 2)
-    put!(algo, 3)
-    
-    # Should retrieve in FIFO order
-    @test take!(algo) == 1
-    @test take!(algo) == 2
-    @test take!(algo) == 3
-  end
-
-  @testset "Algorithm with many state fields" begin
-    @reconstruction mutable struct ComplexAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-      cache::Dict = Dict()
-      vector::Vector{Int} = Int[]
-      flag::Bool = false
-      count::Int = 0
-      name::String = "complex"
-    end
-    
-    params = TestParameters()
-    algo = ComplexAlgo(params)
-    
-    @test algo.cache == Dict()
-    @test algo.vector == Int[]
-    @test algo.flag == false
-    @test algo.count == 0
-    @test algo.name == "complex"
-  end
-
-  @testset "Process with multiple inputs" begin
-    @reconstruction struct MultiInputAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-    end
-    
-    function (params::TestParameters)(algo::MultiInputAlgo, x, y, z)
-      return x + y + z + params.value
-    end
-    
-    params = TestParameters(value=10.0)
-    algo = MultiInputAlgo(params)
-    
-    put!(algo, 1, 2, 3)
-    result = take!(algo)
-    @test result == 16.0
-  end
-
-  @testset "Error: process not defined" begin
-    @reconstruction struct NoProcessAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-    end
-    
-    params = TestParameters()
-    algo = NoProcessAlgo(params)
-    
-    # put! should error if process is not defined
-    @test_throws MethodError put!(algo, 5.0)
-  end
-
-  @testset "Algorithm fields are mutable" begin
-    @reconstruction mutable struct MutableAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-      state::Dict = Dict()
-    end
-    
-    params = TestParameters()
-    algo = MutableAlgo(params)
-    
-    # Should be able to mutate state
-    algo.state["key"] = "value"
-    @test algo.state["key"] == "value"
-    
-    # Should be able to update reference fields
-    algo.state = Dict("new" => "dict")
-    @test algo.state == Dict("new" => "dict")
-  end
-
-  @testset "reconstruct() with algorithm" begin
-    @reconstruction mutable struct ReconstructAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-    end
-    
-    function (params::TestParameters)(algo::ReconstructAlgo, inputs...)
-      return inputs[1] + params.value
-    end
-    
-    params = TestParameters(value=5.0)
-    algo = ReconstructAlgo(params)
-    
-    result = reconstruct(algo, 10.0)
-    @test result == 15.0
-  end
-
-  @testset "reconstruct() is thread-safe" begin
-    @reconstruction struct ThreadAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-    end
-    
-    function (params::TestParameters)(algo::ThreadAlgo, inputs...)
-      return inputs[1] * params.value
-    end
-    
-    params = TestParameters(value=2.0)
-    algo = ThreadAlgo(params)
-    
-    # Multiple concurrent reconstructs should work
-    results = []
-    @sync for i in 1:10
-      @async push!(results, reconstruct(algo, Float64(i)))
-    end
-    
-    @test length(results) == 10
-    @test sort(results) == 2.0 .* (1:10)
-  end
-
-  @testset "Custom constructor with @reconstruction_internals" begin
-    @reconstruction constructor = false mutable struct CustomConstructorAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-      computed_value::Float64
-      derived_state::Int
-    end
-
-    function CustomConstructorAlgo(parameter::TestParameters, extra::Int)
-      computed = parameter.value * 2
-      derived = parameter.iterations + extra
-      return CustomConstructorAlgo(parameter, computed, derived, @reconstruction_internals CustomConstructorAlgo)
-    end
-
-    params = TestParameters(value=5.0, iterations=100)
-    algo = CustomConstructorAlgo(params, 50)
-
-    @test algo.parameter === params
-    @test algo.computed_value == 10.0
-    @test algo.derived_state == 150
-    @test hasfield(typeof(algo), :_channel)
-  end
-
-  @testset "Custom constructor with complex type parameters" begin
-    @reconstruction constructor = false struct ComplexTypeAlgo{P,T} <: AbstractTestBase
-      @parameter parameter::P
-      data::T
-    end
-
-    function ComplexTypeAlgo(params::TestParameters, data::Vector{Float64})
-      return ComplexTypeAlgo{typeof(params),typeof(data)}(params, data, @reconstruction_internals ComplexTypeAlgo)
-    end
-
-    params = TestParameters(value=1.0)
-    data = [1.0, 2.0, 3.0]
-    algo = ComplexTypeAlgo(params, data)
-
-    @test algo.parameter === params
-    @test algo.data === data
-  end
-
-  @testset "@init hook with state initialization" begin
-    @reconstruction mutable struct InitHookAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-      initialized::Bool = false
-      init_value::Float64 = 0.0
-
-      @init function setup_algo(algo::InitHookAlgo)
-        algo.initialized = true
-        algo.init_value = algo.parameter.value * 10
-      end
-    end
-
-    params = TestParameters(value=3.0)
-    algo = InitHookAlgo(params)
-
-    @test algo.initialized == true
-    @test algo.init_value == 30.0
-  end
-
-  @testset "@init hook receives correct algorithm state" begin
-    @reconstruction mutable struct InitStateCheckAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-      state::Dict{String,Any} = Dict()
-
-      @init function populate_state(algo::InitStateCheckAlgo)
-        algo.state["param_value"] = algo.parameter.value
-        algo.state["param_iterations"] = algo.parameter.iterations
-      end
-    end
-
-    params = TestParameters(value=42.0, iterations=200)
-    algo = InitStateCheckAlgo(params)
-
-    @test algo.state["param_value"] == 42.0
-    @test algo.state["param_iterations"] == 200
-  end
-
-  @testset "Constructor generation can be disabled" begin
-    @reconstruction constructor = false struct NoAutoConstructorAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-    end
-
-    @test_throws MethodError NoAutoConstructorAlgo(TestParameters())
-
-    function NoAutoConstructorAlgo(parameter::TestParameters)
-      return NoAutoConstructorAlgo(parameter, @reconstruction_internals NoAutoConstructorAlgo)
-    end
-
-    params = TestParameters()
-    algo = NoAutoConstructorAlgo(params)
-    @test algo.parameter === params
-  end
-
-  @testset "Custom constructor with manual initialization" begin
-    @reconstruction constructor = false mutable struct CustomInitAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-      setup_complete::Bool = false
-    end
-
-    function CustomInitAlgo(params::TestParameters)
-      algo = CustomInitAlgo(params, false, @reconstruction_internals CustomInitAlgo)
-      algo.setup_complete = true
-      return algo
-    end
-
-    params = TestParameters()
-    algo = CustomInitAlgo(params)
-
-    @test algo.setup_complete == true
-    @test algo.parameter === params
-  end
-
-  @testset "Custom constructor with process interface" begin
-    @reconstruction constructor = false struct CustomProcAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-      multiplier::Float64
-    end
-
-    function CustomProcAlgo(params::TestParameters)
-      return CustomProcAlgo(params, params.value * 2.0, @reconstruction_internals CustomProcAlgo)
-    end
-
-    function (params::TestParameters)(algo::CustomProcAlgo, input)
-      return input * algo.multiplier
-    end
-
-    params = TestParameters(value=3.0)
-    algo = CustomProcAlgo(params)
-
-    put!(algo, 5.0)
-    result = take!(algo)
-
-    @test algo.multiplier == 6.0
-    @test result == 30.0
-  end
-
-  @testset "@init with multiple state fields" begin
-    @reconstruction mutable struct MultiStateInitAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-      cache::Dict{String,Any} = Dict()
-      history::Vector{Float64} = Float64[]
-      counter::Int = 0
-
-      @init function init_multi_state(algo::MultiStateInitAlgo)
-        algo.cache["threshold"] = algo.parameter.value
-        algo.history = [algo.parameter.value]
-        algo.counter = algo.parameter.iterations
-      end
-    end
-
-    params = TestParameters(value=7.5, iterations=42)
-    algo = MultiStateInitAlgo(params)
-
-    @test algo.cache["threshold"] == 7.5
-    @test algo.history == [7.5]
-    @test algo.counter == 42
-  end
-
-  @testset "Const fields" begin
-    @reconstruction mutable struct ConstFieldAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-      const counter::Int = 0
-    end
-
-    params = TestParameters()
-    algo = ConstFieldAlgo(params)
-
-    @test hasfield(ConstFieldAlgo, :counter)
-    @test algo.counter == 0
-
-    @test_throws ErrorException setproperty!(algo, :counter, 1)
-  end
-
-  @testset "Atomic fields" begin
-    @reconstruction mutable struct AtomicFieldAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-      @atomic counter::Int = 0
-    end
-
-    params = TestParameters()
-    algo = AtomicFieldAlgo(params)
-
-    @test hasfield(AtomicFieldAlgo, :counter)
-    @test algo.counter == 0
-
-    @test try @atomic algo.counter = 10
-      true
-    catch 
-      false
-    end
-    @test algo.counter == 10
-  end
-
-  @testset "Fields without type information" begin
-    @reconstruction mutable struct UntypedFieldAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-      cache = Dict()
-      counter = 0
-      name = "untyped"
-    end
-
-    params = TestParameters()
-    algo = UntypedFieldAlgo(params)
-
-    @test hasfield(UntypedFieldAlgo, :cache)
-    @test hasfield(UntypedFieldAlgo, :counter)
-    @test hasfield(UntypedFieldAlgo, :name)
-
-    @test algo.cache == Dict()
-    @test algo.counter == 0
-    @test algo.name == "untyped"
-
-    algo.name = 42
-    @test algo.name == 42
-    algo.counter = "untyped"
-    @test algo.counter == "untyped"
-    algo.cache = nothing
-    @test algo.cache === nothing
-  end
-
-  @testset "Mixed field types" begin
-    @reconstruction mutable struct MixedFieldAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
+  @testset "Field kinds" begin
+    @reconstruction mutable struct ApiFieldKindsAlgo <: AbstractTestBase
       const id::Int = 1
       @atomic count::Int = 0
-      data = nothing
+      untyped = nothing
       buffer::Vector{Int} = Int[]
     end
 
-    params = TestParameters()
-    algo = MixedFieldAlgo(params)
-
+    algo = ApiFieldKindsAlgo()
     @test algo.id == 1
     @test algo.count == 0
-    @test algo.data === nothing
+    @test algo.untyped === nothing
     @test algo.buffer == Int[]
-
-    @test try @atomic algo.count = 5
-      true
-    catch 
-      false
-    end
-    @test algo.count == 5
-
-    algo.data = "some data"
-    @test algo.data == "some data"
-
-    algo.buffer = [1, 2, 3]
-    @test algo.buffer == [1, 2, 3]
+    @test_throws ErrorException setproperty!(algo, :id, 2)
+    @atomic algo.count = 5
+    @test (@atomic algo.count) == 5
+    algo.untyped = "anything"
+    @test algo.untyped == "anything"
+    # Defaults are evaluated per construction
+    @test ApiFieldKindsAlgo().buffer !== ApiFieldKindsAlgo().buffer
   end
 
-  @testset "Error: field without default and constructor=true" begin
-    @test_throws LoadError eval(quote
-      @reconstruction mutable struct NoDefaultAlgo <: AbstractTestBase
-        @parameter parameter::TestParameters
-        field_without_default::Int
-      end
-    end)
-  end
-
-  @testset "Constructor=false allows fields without defaults" begin
-    @reconstruction constructor = false struct NoDefaultConstructorAlgo <: AbstractTestBase
-      @parameter parameter::TestParameters
-      computed_value::Float64
+  @testset "constructor = false with @reconstruction_internals" begin
+    @reconstruction constructor = false struct ApiCustomAlgo <: AbstractTestBase
+      factor::Float64
+      offset::Float64
     end
 
-    function NoDefaultConstructorAlgo(params::TestParameters, value::Float64 = 0.2)
-      computed = value * params.value
-      return NoDefaultConstructorAlgo(params, computed, @reconstruction_internals NoDefaultConstructorAlgo)
-    end
+    # No generated constructors
+    @test_throws MethodError ApiCustomAlgo(factor = 1.0, offset = 0.0)
+    @test_throws MethodError ApiCustomAlgo(1.0, 0.0)
 
-    params = TestParameters(value=3.0)
-    algo = NoDefaultConstructorAlgo(params, 7.0)
+    ApiCustomAlgo(; factor = 2.0, offset = factor / 2) =
+      ApiCustomAlgo(factor, offset, @reconstruction_internals ApiCustomAlgo)
+    AIR.perform(algo::ApiCustomAlgo, x) = algo.factor * x + algo.offset
 
-    @test algo.parameter === params
-    @test algo.computed_value == 21.0
+    algo = ApiCustomAlgo()
+    @test algo.factor == 2.0
+    @test algo.offset == 1.0
+    @test AIR.internals(algo) isa AIR.AlgorithmInternals
+    @test AIR.internals(algo) !== AIR.internals(ApiCustomAlgo())
+    @test reconstruct(algo, 1.0) == 3.0
+
+    # The custom keyword constructor is used by build
+    built = build(RecoPlan(ApiCustomAlgo; factor = 4.0))
+    @test built isa ApiCustomAlgo
+    @test built.factor == 4.0
+    @test built.offset == 2.0
   end
 
+  @testset "constructor = false with type parameters and AlgorithmInternals()" begin
+    @reconstruction constructor = false struct ApiCustomGenericAlgo{T} <: AbstractTestBase
+      data::Vector{T}
+    end
+    ApiCustomGenericAlgo(; data = [1.0]) =
+      ApiCustomGenericAlgo{eltype(data)}(data, AIR.AlgorithmInternals())
+    ApiCustomGenericAlgo(data::Vector{T}, scale::T) where T =
+      ApiCustomGenericAlgo{T}(data .* scale, @reconstruction_internals ApiCustomGenericAlgo)
+    AIR.perform(algo::ApiCustomGenericAlgo) = sum(algo.data)
+
+    algo = ApiCustomGenericAlgo(data = [1, 2, 3])
+    @test algo isa ApiCustomGenericAlgo{Int}
+    @test reconstruct(algo) == 6
+    algo2 = ApiCustomGenericAlgo([1.0, 2.0], 2.0)
+    @test algo2.data == [2.0, 4.0]
+    @test reconstruct(algo2) == 6.0
+    @test AIR.internals(algo) !== AIR.internals(algo2)
+  end
+
+  @testset "Algorithm without the macro" begin
+    struct ApiManualAlgo <: AbstractTestBase
+      factor::Float64
+      _internals::AIR.AlgorithmInternals
+    end
+    ApiManualAlgo(; factor = 1.0) = ApiManualAlgo(factor, AIR.AlgorithmInternals())
+    AIR.internals(algo::ApiManualAlgo) = algo._internals
+    AIR.perform(algo::ApiManualAlgo, x) = algo.factor * x
+
+    algo = ApiManualAlgo(factor = 2.0)
+    @test isready(algo)
+    @test reconstruct(algo, 3.0) == 6.0
+    @test isready(algo)
+    @test lock(() -> :locked, algo) == :locked
+    wait(algo)
+
+    results = fetch.([Threads.@spawn reconstruct(algo, Float64(i)) for i in 1:10])
+    @test results == 2.0 .* (1:10)
+
+    # Fields starting with `_` are not properties of plans
+    plan = toPlan(algo)
+    @test plan isa RecoPlan{ApiManualAlgo}
+    @test collect(propertynames(plan)) == [:factor]
+    copy_algo = build(plan)
+    @test copy_algo isa ApiManualAlgo
+    @test copy_algo.factor == 2.0
+    @test AIR.internals(copy_algo) !== AIR.internals(algo)
+  end
+
+  @testset "Hidden field name is reserved" begin
+    err = definition_error(:(@reconstruction struct ApiReservedFieldAlgo <: AbstractTestBase
+      _internals::Int = 1
+    end))
+    @test err isa ArgumentError
+    @test occursin("_internals", sprint(showerror, err))
+  end
+
+  @testset "Missing internals" begin
+    struct ApiNoInternalsAlgo <: AbstractTestBase
+      factor::Float64
+    end
+    AIR.perform(algo::ApiNoInternalsAlgo, x) = algo.factor * x
+    algo = ApiNoInternalsAlgo(2.0)
+    status, err = run_with_timeout(() -> reconstruct(algo, 1.0); timeout = 10.0)
+    @test status === :error
+    @test err isa ArgumentError
+    @test occursin("ApiNoInternalsAlgo", sprint(showerror, err))
+    status, err = run_with_timeout(() -> lock(() -> 1, algo); timeout = 10.0)
+    @test status === :error
+    @test err isa ArgumentError
+    # perform itself needs no internals
+    @test AIR.perform(algo, 1.0) == 2.0
+  end
+
+  @testset "Options" begin
+    # The hash option is removed
+    err = expansion_error(:(@reconstruction hash = true struct ApiHashAlgo <: AbstractTestBase
+      x::Int = 1
+    end))
+    @test err isa Exception
+    @test !isdefined(Main, :ApiHashAlgo)
+    @test expansion_error(:(@reconstruction foo struct ApiOptionAlgo x::Int = 1 end)) isa Exception
+    @test expansion_error(:(@reconstruction 42)) isa Exception
+  end
+
+  @testset "Supertype check (issue #45)" begin
+    err = expansion_error(:(@reconstruction struct ApiWrongBaseAlgo <: AbstractTestParameters
+      x::Int = 1
+    end))
+    @test err isa Exception
+    @test occursin("AbstractTestParameters", sprint(showerror, err))
+    @test !isdefined(Main, :ApiWrongBaseAlgo)
+
+    err = expansion_error(:(@reconstruction struct ApiWrongBaseAlgo2 <: Number
+      x::Int = 1
+    end))
+    @test err isa Exception
+    @test occursin("Number", sprint(showerror, err))
+
+    # Valid supertypes expand
+    @test expansion_error(:(@reconstruction struct ApiRightBaseAlgo <: AbstractTestBase
+      x::Int = 1
+    end)) === nothing
+    @test expansion_error(:(@reconstruction struct ApiRightBaseAlgo2 <: AbstractImageReconstructionAlgorithm
+      x::Int = 1
+    end)) === nothing
+  end
 end
 
+@testset "algorithmtype" begin
+  @reconstruction struct ApiTypedAlgo{A, B} <: AbstractTestBase
+    a::A
+    b::B
+  end
+  algo = ApiTypedAlgo(a = 1, b = 2.0)
+  @test AIR.algorithmtype(algo) === ApiTypedAlgo
+  @test AIR.algorithmtype(algo) !== typeof(algo)
+
+  @reconstruction struct ApiUntypedAlgo <: AbstractTestBase
+    a::Int = 1
+  end
+  @test AIR.algorithmtype(ApiUntypedAlgo()) === ApiUntypedAlgo
+end
+
+@testset "Steps receive the algorithm type" begin
+  @parameter struct ApiRecordStep <: AbstractTestParameters
+    log::Vector{Any} = Any[]
+    offset::Int = 1
+  end
+  function (step::ApiRecordStep)(::Type{T}, x) where {T <: AbstractImageReconstructionAlgorithm}
+    push!(step.log, T)
+    return x + step.offset
+  end
+
+  @chain struct ApiRecordChain <: AbstractTestParameters
+    first::ApiRecordStep
+    second::ApiRecordStep
+  end
+
+  @reconstruction struct ApiStepAlgo{S} <: AbstractTestBase
+    step::S
+  end
+  AIR.perform(algo::ApiStepAlgo, x) = algo.step(algo, x)
+
+  @reconstruction struct ApiExplicitStepAlgo{S} <: AbstractTestBase
+    step::S
+  end
+  AIR.perform(algo::ApiExplicitStepAlgo, x) = algo.step(AIR.algorithmtype(algo), x)
+
+  @testset "Instance call forwards to the algorithm type" begin
+    step = ApiRecordStep()
+    algo = ApiStepAlgo(step = step)
+    @test reconstruct(algo, 1) == 2
+    @test step.log == [ApiStepAlgo]
+    # Calling the step directly with the instance
+    @test step(algo, 2) == 3
+    @test step.log == [ApiStepAlgo, ApiStepAlgo]
+  end
+
+  @testset "Explicit algorithm type" begin
+    step = ApiRecordStep()
+    @test reconstruct(ApiExplicitStepAlgo(step = step), 1) == 2
+    @test step.log == [ApiExplicitStepAlgo]
+  end
+
+  @testset "Chains" begin
+    step1 = ApiRecordStep(offset = 1)
+    step2 = ApiRecordStep(offset = 10)
+    chain = ApiRecordChain(first = step1, second = step2)
+    @test reconstruct(ApiStepAlgo(step = chain), 0) == 11
+    @test step1.log == [ApiStepAlgo]
+    @test step2.log == [ApiStepAlgo]
+    @test reconstruct(ApiExplicitStepAlgo(step = chain), 0) == 11
+    @test step1.log == [ApiStepAlgo, ApiExplicitStepAlgo]
+    @test step2.log == [ApiStepAlgo, ApiExplicitStepAlgo]
+  end
+end
+
+@testset "perform and reconstruct" begin
+  @reconstruction struct ApiInputsAlgo <: AbstractTestBase
+    offset::Int = 0
+  end
+  AIR.perform(algo::ApiInputsAlgo) = algo.offset
+  AIR.perform(algo::ApiInputsAlgo, x::Number) = algo.offset + x
+  AIR.perform(algo::ApiInputsAlgo, x, y, z) = algo.offset + x + y + z
+
+  algo = ApiInputsAlgo(offset = 10)
+
+  @testset "Zero, one and several inputs" begin
+    @test reconstruct(algo) == 10
+    @test reconstruct(algo, 1) == 11
+    @test reconstruct(algo, 1, 2, 3) == 16
+    @test isready(algo)
+  end
+
+  @testset "Calling perform directly" begin
+    @test AIR.perform(algo, 1) == 11
+    @test AIR.perform(algo) == 10
+  end
+
+  @testset "Missing perform" begin
+    for inputs in (("text",), (1, 2), (1, "a", :b, 4))
+      err = try
+        reconstruct(algo, inputs...)
+        nothing
+      catch e
+        e
+      end
+      @test err isa ArgumentError
+      msg = sprint(showerror, err)
+      @test occursin("ApiInputsAlgo", msg)
+      @test occursin("perform", msg)
+      @test isready(algo)
+    end
+    err = try
+      reconstruct(algo, "text")
+    catch e
+      e
+    end
+    @test occursin("String", sprint(showerror, err))
+
+    @reconstruction struct ApiNoPerformAlgo <: AbstractTestBase end
+    no_perform = ApiNoPerformAlgo()
+    @test_throws ArgumentError reconstruct(no_perform)
+    @test_throws ArgumentError AIR.perform(no_perform, 1.0)
+    err = try
+      AIR.perform(no_perform, 1.0)
+    catch e
+      e
+    end
+    @test occursin("ApiNoPerformAlgo", sprint(showerror, err))
+    @test occursin("perform", sprint(showerror, err))
+    # A failed call passes the turn on
+    @test isready(no_perform)
+  end
+
+  @testset "Errors are rethrown" begin
+    struct ApiTestError <: Exception
+      value::Any
+    end
+    @reconstruction struct ApiThrowingAlgo <: AbstractTestBase end
+    AIR.perform(::ApiThrowingAlgo, x) = throw(ApiTestError(x))
+
+    throwing = ApiThrowingAlgo()
+    @test_throws ApiTestError reconstruct(throwing, 1)
+    err = try
+      reconstruct(throwing, 2)
+    catch e
+      e
+    end
+    @test err == ApiTestError(2)
+    @test isready(throwing)
+  end
+end
+
+@testset "prepare" begin
+  @reconstruction struct ApiPreparedAlgo <: AbstractTestBase
+    calls::Base.RefValue{Int} = Ref(0)
+    ready_during_prepare::Base.RefValue{Any} = Ref{Any}(missing)
+    factor::Int = 2
+  end
+  function AIR.prepare(algo::ApiPreparedAlgo)
+    algo.calls[] += 1
+    algo.ready_during_prepare[] = isready(algo)
+    return :ignored
+  end
+  AIR.perform(algo::ApiPreparedAlgo, x) = algo.factor * x
+
+  @reconstruction struct ApiUnpreparedAlgo <: AbstractTestBase
+    factor::Int = 2
+  end
+
+  @testset "Default" begin
+    @test AIR.prepare(ApiUnpreparedAlgo()) === nothing
+    @test build(RecoPlan(ApiUnpreparedAlgo)) isa ApiUnpreparedAlgo
+  end
+
+  @testset "Called by build" begin
+    calls = Ref(0)
+    plan = RecoPlan(ApiPreparedAlgo; calls = calls)
+    algo = build(plan)
+    # build returns the algorithm, not the result of prepare
+    @test algo isa ApiPreparedAlgo
+    @test calls[] == 1
+    # prepare runs in a turn of the algorithm
+    @test algo.ready_during_prepare[] === false
+    @test isready(algo)
+    @test reconstruct(algo, 2) == 4
+    @test calls[] == 1
+
+    build(plan)
+    @test calls[] == 2
+  end
+
+  @testset "Calling the algorithm itself inside prepare throws" begin
+    @reconstruction struct ApiSelfPreparingAlgo <: AbstractTestBase
+      mode::Symbol = :reconstruct
+    end
+    AIR.perform(::ApiSelfPreparingAlgo, x) = x
+    function AIR.prepare(algo::ApiSelfPreparingAlgo)
+      algo.mode === :reconstruct ? reconstruct(algo, 1) : lock(() -> 1, algo)
+      return nothing
+    end
+    for mode in (:reconstruct, :lock)
+      status, err = run_with_timeout(() -> build(RecoPlan(ApiSelfPreparingAlgo; mode = mode)); timeout = 10.0)
+      @test status === :error
+      @test err isa ArgumentError
+    end
+  end
+
+  @testset "Nested algorithms are prepared" begin
+    @reconstruction struct ApiPreparedOuter{I} <: AbstractTestBase
+      inner::I
+      calls::Base.RefValue{Int} = Ref(0)
+    end
+    AIR.prepare(algo::ApiPreparedOuter) = (algo.calls[] += 1; nothing)
+
+    inner_calls = Ref(0)
+    outer_calls = Ref(0)
+    # The keyword constructor of RecoPlan sets only the outer `calls`, not `inner.calls`
+    plan = RecoPlan(ApiPreparedOuter; inner = RecoPlan(ApiPreparedAlgo; calls = inner_calls), calls = outer_calls)
+    algo = build(plan)
+    @test algo.inner isa ApiPreparedAlgo
+    @test inner_calls[] == 1
+    @test outer_calls[] == 1
+  end
+end
 
 @testset "@parameter" begin
   @testset "Basic parameter definition with explicit base" begin
@@ -646,7 +543,7 @@ end
       value::Int64 = 42
     end
 
-    @test @isdefined SimpleParams
+    @test @isdefined DocParams
     p = DocParams(;value = 42)
     @test p.value == 42
   end
@@ -687,7 +584,6 @@ end
     @test p3 isa ParametricParams{Float64}
   end
 
-  # Parametric base type
   @testset "Parametric base type" begin
     abstract type AbstractParametricBaseParams{T} <: AbstractTestParameters end
     @parameter struct ParametricBaseParams{T} <: AbstractParametricBaseParams{T}
@@ -734,7 +630,6 @@ end
     @test_throws AssertionError ValidatedWithTParams(a = 3, b = 2)
   end
 
-
   @testset "constructor=false disables keyword constructor" begin
     @parameter constructor=false struct NoConstructorParams <: AbstractTestParameters
       value::Float64
@@ -742,10 +637,10 @@ end
     end
 
     @test @isdefined NoConstructorParams
-    
+
     # Keyword constructor should NOT be generated
     @test_throws MethodError NoConstructorParams(value = 1.0)
-    
+
     # But positional constructor should still work (Julia default)
     p = NoConstructorParams(1.0, 2)
     @test p.value == 1.0
@@ -775,14 +670,51 @@ end
 
     # Invalid case - validation throws
     @test_throws AssertionError ManualValidateParams(-1, true)
-    
+
     # Bypass validation in custom constructor
     p_bypassed = ManualValidateParams(-1, false)
     @test p_bypassed.field == -1
   end
+
+  @testset "Algorithm as a field" begin
+    @reconstruction struct ApiFieldAlgo <: AbstractTestBase
+      factor::Int = 2
+    end
+    @parameter struct ApiAlgoHolderParams <: AbstractTestParameters
+      algo::AbstractTestBase
+    end
+    holder = ApiAlgoHolderParams(algo = ApiFieldAlgo())
+    @test holder.algo isa ApiFieldAlgo
+  end
+
+  @testset "Supertype check (issue #45)" begin
+    err = expansion_error(:(@parameter struct ApiWrongBaseParams <: AbstractTestBase
+      x::Int = 1
+    end))
+    @test err isa Exception
+    @test occursin("AbstractTestBase", sprint(showerror, err))
+    @test !isdefined(Main, :ApiWrongBaseParams)
+
+    err = expansion_error(:(@parameter mutable struct ApiWrongBaseParams2 <: Number
+      x::Int = 1
+    end))
+    @test err isa Exception
+    @test occursin("Number", sprint(showerror, err))
+
+    @test expansion_error(:(@parameter struct ApiRightBaseParams <: AbstractTestParameters
+      x::Int = 1
+    end)) === nothing
+  end
+
+  @testset "Options" begin
+    @test expansion_error(:(@parameter hash = true struct ApiHashParams
+      x::Int = 1
+    end)) isa Exception
+    @test expansion_error(:(@parameter hash = false struct ApiHashParams2
+      x::Int = 1
+    end)) isa Exception
+  end
 end
-
-
 
 @testset "@chain" begin
   # Helper parameter types for chaining
@@ -830,17 +762,17 @@ end
     result_type_based = chain(DummyAlgo, 4.0)
     @test result_type_based == (4.0 + 2.0) * 3.0
 
-    # Instance-based call via default bridge (param(algo, ...) → param(typeof(algo), ...))
+    # Instance-based call forwards to the algorithm type
     algo_instance = DummyAlgo()
     result_instance = chain(algo_instance, 4.0)
     @test result_instance == result_type_based
   end
 
-  @testset "Documented parameter" begin
+  @testset "Documented chain" begin
     """
         This is a test string
     """
-    @parameter struct DocChain <: AbstractTestParameters
+    @chain struct DocChain <: AbstractTestParameters
       add::AddParams
       mul::MulParams
     end
@@ -900,10 +832,10 @@ end
     @test @isdefined NoConstructorChain
     @test hasfield(NoConstructorChain, :add)
     @test hasfield(NoConstructorChain, :mul)
-    
+
     # Keyword constructor should NOT be generated
     @test_throws MethodError NoConstructorChain(; add = AddParams(1.0), mul = MulParams(2.0))
-    
+
     # But positional constructor should still work
     chain = NoConstructorChain(AddParams(1.0), MulParams(2.0))
     @test chain(DummyAlgo, 4.0) == (4.0 + 1.0) * 2.0
@@ -944,89 +876,102 @@ end
 
     # Invalid chain validation - step.value >= 100 fails chain validation
     @test_throws AssertionError ManualValidateChain(ValidatedStepParams(150), true)
-    
+
     # Invalid step validation - negative value fails step validation
     @test_throws AssertionError ManualValidateChain(ValidatedStepParams(-1), true)
   end
+
+  @testset "Supertype check (issue #45)" begin
+    err = expansion_error(:(@chain struct ApiWrongBaseChain <: AbstractTestBase
+      add::AddParams
+    end))
+    @test err isa Exception
+    @test occursin("AbstractTestBase", sprint(showerror, err))
+    @test !isdefined(Main, :ApiWrongBaseChain)
+
+    @test expansion_error(:(@chain struct ApiRightBaseChain <: AbstractTestParameters
+      add::AddParams
+    end)) === nothing
+  end
+
+  @testset "Options" begin
+    @test expansion_error(:(@chain hash = true struct ApiHashChain
+      add::AddParams
+    end)) isa Exception
+  end
 end
 
-@testset "Default error methods for incomplete implementations" begin
-    @testset "Algorithm must implement put!" begin
-      struct NoPutAlgo <: AbstractTestBase
-        parameter::TestParameters
-      end
-      algo = NoPutAlgo(TestParameters())
-      @test_throws ErrorException put!(algo, 1.0)
-      @test_throws ErrorException put!(algo, 1.0, 2.0)
-    end
+@testset "Comparing and printing algorithms" begin
+  # Immutable algorithms compare by their visible fields, not by their internals
+  @test ApiFixedAlgo(offset = 1) == ApiFixedAlgo(offset = 1)
+  @test isequal(ApiFixedAlgo(offset = 1), ApiFixedAlgo(offset = 1))
+  @test hash(ApiFixedAlgo(offset = 1)) == hash(ApiFixedAlgo(offset = 1))
+  @test ApiFixedAlgo(offset = 1) != ApiFixedAlgo(offset = 2)
+  step = ApiRecordStep()
+  @test ApiStepAlgo(step = step) == ApiStepAlgo(step = step)
+  @test hash(ApiStepAlgo(step = step)) == hash(ApiStepAlgo(step = step))
+  # Fields compare like fields of parameters: a different parameter with a vector field is not equal
+  @test ApiStepAlgo(step = step) != ApiStepAlgo(step = ApiRecordStep())
+  @test length(Set([ApiFixedAlgo(offset = 1), ApiFixedAlgo(offset = 1), ApiFixedAlgo(offset = 3)])) == 2
 
-    @testset "Algorithm must implement take!" begin
-      struct NoTakeAlgo <: AbstractTestBase
-        parameter::TestParameters
-      end
-      function Base.put!(notake::NoTakeAlgo, inputs)
-        # NOP
-      end
-      algo = NoTakeAlgo(TestParameters())
-      @test_throws ErrorException take!(algo)
-    end
+  # Mutable algorithms compare by identity, like mutable parameters
+  m = ApiMutableAlgo()
+  @test m == m
+  @test m != ApiMutableAlgo()
+  @test hash(m) == hash(m)
 
-    @testset "Algorithm must implement isready" begin
-      struct NoIsreadyAlgo <: AbstractTestBase
-        parameter::TestParameters
-      end
-      algo = NoIsreadyAlgo(TestParameters())
-      @test_throws ErrorException isready(algo)
-    end
+  # Printing shows the visible fields
+  printed = sprint(show, ApiFixedAlgo(factor = 3.0, offset = 7))
+  @test occursin("ApiFixedAlgo", printed)
+  @test occursin("3.0", printed)
+  @test occursin("7", printed)
+  @test !occursin("_internals", printed)
+  @test !occursin("AlgorithmInternals", printed)
+  @test !occursin("AlgorithmInternals", sprint(show, MIME"text/plain"(), ApiFixedAlgo(offset = 7)))
+end
 
-    @testset "Algorithm must implement wait" begin
-      struct NoWaitAlgo <: AbstractTestBase
-        parameter::TestParameters
-      end
-      algo = NoWaitAlgo(TestParameters())
-      @test_throws ErrorException wait(algo)
-    end
+@testset "Removed interface" begin
+  for name in (:ProcessResultCache, :AbstractUtilityReconstructionParameters, :process, :parameter, :loadListener,
+               :plan_sweep, :ThreadPools, :Scratch, :LRUCache)
+    @test !isdefined(AbstractImageReconstruction, name)
+  end
 
-    @testset "Algorithm must implement lock" begin
-      struct NoLockAlgo <: AbstractTestBase
-        parameter::TestParameters
-      end
-      algo = NoLockAlgo(TestParameters())
-      @test_throws ErrorException lock(algo)
-      @test_throws ErrorException unlock(algo)
+  exported = names(AbstractImageReconstruction)
+  # Every export is defined
+  @test all(name -> isdefined(AbstractImageReconstruction, name), exported)
+  for name in (:put!, :take!, :process, :parameter, :ProcessResultCache, :AbstractUtilityReconstructionParameters)
+    @test !(name in exported)
+  end
+  for name in (:reconstruct, Symbol("@reconstruction"), Symbol("@reconstruction_internals"),
+               Symbol("@parameter"), Symbol("@chain"))
+    @test name in exported
+  end
+  if VERSION >= v"1.11"
+    for name in (:perform, :prepare, :algorithmtype, :internals, :AlgorithmInternals)
+      @test Base.ispublic(AbstractImageReconstruction, name)
     end
+  end
 
-    @testset "Algorithm must implement parameter" begin
-      struct NoParamAlgo <: AbstractTestBase
-        parameter::TestParameters
-      end
-      algo = NoParamAlgo(TestParameters())
-      @test_throws ErrorException parameter(algo)
-    end
+  @reconstruction struct ApiRemovedAlgo <: AbstractTestBase
+    x::Int = 1
+  end
+  @parameter struct ApiRemovedParams <: AbstractTestParameters
+    x::Int = 1
+  end
+  # No result channel interface and no lock without a function
+  @test !hasmethod(put!, Tuple{ApiRemovedAlgo, Any})
+  @test !hasmethod(take!, Tuple{ApiRemovedAlgo})
+  @test !hasmethod(lock, Tuple{ApiRemovedAlgo})
+  @test !hasmethod(unlock, Tuple{ApiRemovedAlgo})
+  # No two-argument validate!
+  @test !hasmethod(validate!, Tuple{ApiRemovedAlgo, ApiRemovedParams})
+  @test !hasmethod(validate!, Tuple{Type{ApiRemovedAlgo}, ApiRemovedParams})
+  # No generated hash methods
+  @test which(hash, Tuple{ApiRemovedParams, UInt}).module === Base
 
-    @testset "reconstruct() fails with incomplete algorithm" begin
-      struct IncompleteReconstructAlgo <: AbstractTestBase
-          parameter::TestParameters
-      end
-      algo = IncompleteReconstructAlgo(TestParameters())
-      @test_throws ErrorException reconstruct(algo, 1.0)
-    end
-
-    #@testset "Custom utility parameter without process throws error" begin
-    #    struct BadUtilityParam <: AbstractUtilityReconstructionParameters{TestParameters}
-    #        param::TestParameters
-    #    end
-    #    
-    #    utility = BadUtilityParam(TestParameters())
-    #    
-    #    @test_throws ErrorException utility(AbstractImageReconstructionAlgorithm, 1.0) skip = true
-    #end
-
-    @testset "Custom utility parameter without parameter throws error" begin
-      struct BadUtilityParamNoParam <: AbstractUtilityReconstructionParameters{TestParameters}
-          value::Int
-      end
-      utility = BadUtilityParamNoParam(42)
-      @test_throws ErrorException parameter(utility)
-    end
+  # Unused dependencies
+  project = TOML.parsefile(joinpath(pkgdir(AbstractImageReconstruction), "Project.toml"))
+  for dep in ("ThreadPools", "Scratch", "LRUCache")
+    @test !haskey(project["deps"], dep)
+  end
 end

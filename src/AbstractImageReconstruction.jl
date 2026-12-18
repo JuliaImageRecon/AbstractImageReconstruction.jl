@@ -1,20 +1,22 @@
 module AbstractImageReconstruction
 
 using TOML
-using ThreadPools
 using Observables
-using Scratch
-using LRUCache
 using AbstractTrees
 using StructUtils
 using ScopedValues
+using Compat
+using SHA
 
 import AbstractTrees: parent, children
-import Base: put!, take!, fieldtypes, fieldtype, ismissing, propertynames, hash, wait, isready, lock, unlock
+import Base: fieldtypes, fieldtype, ismissing, propertynames
 import Base: getindex, setindex!
 
 include("AlgorithmInterface.jl")
 include("StructTransforms.jl")
 include("RecoPlans/RecoPlans.jl")
+include("Caching/Caching.jl")
+
+@compat public perform, prepare, internals, algorithmtype, fielddefaults
 
 end # module

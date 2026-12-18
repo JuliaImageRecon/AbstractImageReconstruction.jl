@@ -1,109 +1,80 @@
 include("../../literate/example/example_include_all.jl") #hide
-# # Custom Algorithm Construction and Initialization
+# # Custom Constructors and Preparation
 
-# The `@reconstruction` macro provides two mechanisms for customizing how algorithms are constructed:
+# The `@reconstruction` macro generates a keyword constructor and a positional constructor over the fields of an
+# algorithm. `build` uses the keyword constructor to create an algorithm from a `RecoPlan`. Three mechanisms customize how
+# an algorithm is constructed:
 
-# - The `@init` hook for simple initialization after struct creation
-# - Custom constructors for complex type-parameter resolution
+# - The `@validate` block checks the fields in the keyword constructor
+# - `prepare` computes results of an algorithm after it is built
+# - Custom constructors resolve type parameters from settings
 
-# ## Using @init for Simple Initialization
+# ## Validating fields
 
-# The `@init` hook allows you to perform custom setup after the algorithm struct is constructed.
+# Like `@parameter`, the `@reconstruction` macro accepts a `@validate` block. Within the block, the fields are available
+# as variables:
 
-# This is useful when you need to initialize fields based on parameter values but don't need custom type resolution.
-
-@parameter struct SimpleProcessingParameters <: AbstractImageReconstructionParameters
-  threshold::Float64 = 0.5
-  cache_size::Int = 100
-end
-
-@reconstruction mutable struct SimpleProcessingAlgorithm <: AbstractImageReconstructionAlgorithm
-  @parameter params::SimpleProcessingParameters
-  cache::Dict{String, Vector{Float64}} = Dict()
-  statistics::NamedTuple = (calls=0, cache_hits=0)
-  
-  @init function setup_algorithm(algo::SimpleProcessingAlgorithm)
-    for i in 1:algo.params.cache_size
-      algo.cache["buffer_$i"] = Float64[]
-    end
-    @info "Initialized algorithm with $(length(algo.cache)) cache buffers"
-  end
-end
-
-# When we construct the algorithm, the `@init` hook is automatically called:
-
-params = SimpleProcessingParameters(threshold=0.8, cache_size=50)
-algo = SimpleProcessingAlgorithm(params)
-length(algo.cache) == 50
-
-# ## Using @init for validation
-
-# The `@init` hook can also be used to perform validation or logging:
-
-@parameter struct ValidationParameters <: AbstractImageReconstructionParameters
+@reconstruction struct ThresholdAlgorithm <: AbstractImageReconstructionAlgorithm
   min_value::Float64 = 0.0
   max_value::Float64 = 1.0
-end
 
-@reconstruction mutable struct ValidatingAlgorithm <: AbstractImageReconstructionAlgorithm
-  @parameter params::ValidationParameters
-  is_valid::Bool = false
-  error_count::Int = 0
-  
-  @init function validate_config(algo::ValidatingAlgorithm)
-    if algo.params.max_value <= algo.params.min_value
-      algo.is_valid = false
-      algo.error_count += 1
-      @warn "Invalid range: max_value must be greater than min_value"
-    else
-      algo.is_valid = true
-      @info "Algorithm configuration is valid"
-    end
+  @validate begin
+    max_value > min_value || throw(ArgumentError("max_value must be greater than min_value"))
   end
 end
+AbstractImageReconstruction.perform(algo::ThresholdAlgorithm, data) = clamp.(data, algo.min_value, algo.max_value)
 
-params = ValidationParameters(min_value=0.0, max_value=1.0)
-algo = ValidatingAlgorithm(params)
+algo = ThresholdAlgorithm(min_value = 0.2)
+reconstruct(algo, [0.0, 0.5, 2.0])
 
-# Invalid parameters are caught by the @init hook, which could throw an error during:
+# Invalid settings are rejected by the keyword constructor, and thus also by `build`:
 
-params_invalid = ValidationParameters(min_value=1.0, max_value=0.5)
-algo_invalid = ValidatingAlgorithm(params_invalid)
-
-# ## Using Custom Constructor for Type-Dependent Initialization
-
-# When the struct's type parameters depend on runtime values, we need a custom constructor.
-
-# This is common when generic types need to be resolved based on the parameters.
-
-@parameter struct MatrixProcessingParameters <: AbstractImageReconstructionParameters
-  rows::Int = 10
-  cols::Int = 10
-  use_float32::Bool = false
+try
+  ThresholdAlgorithm(min_value = 1.0, max_value = 0.5)
+catch e
+  e
 end
 
-# We need to disable the custom constructor and instead provide our own one:
-@reconstruction constructor = false struct MatrixProcessingAlgorithm{T, MT <: AbstractMatrix{T}} <: AbstractImageReconstructionAlgorithm
-  @parameter params::MatrixProcessingParameters
-  workspace::MT
-  element_type::Type{T}
+# ## Preparing an algorithm
+
+# `build` calls `AbstractImageReconstruction.prepare(algo)` after it constructed an algorithm. `prepare` runs once per
+# `build`, before the first reconstruction, and in a turn of the algorithm, so no reconstruction runs at the same time.
+# An algorithm can use it to check or log its configuration:
+
+@reconstruction struct LoggingAlgorithm <: AbstractImageReconstructionAlgorithm
+  factor::Float64 = 2.0
+end
+AbstractImageReconstruction.perform(algo::LoggingAlgorithm, data) = algo.factor .* data
+function AbstractImageReconstruction.prepare(algo::LoggingAlgorithm)
+  @info "Prepared algorithm with factor $(algo.factor)"
 end
 
-# Since `@reconstruction` adds fields to our struct, we need to use the `@reconstruction_internals` macro to add those fields to the end in our custom constructor:
-function MatrixProcessingAlgorithm(params::MatrixProcessingParameters)
-  T = params.use_float32 ? Float32 : Float64
-  MT = Matrix{T}
-  
-  workspace = zeros(T, params.rows, params.cols)
-  
-  return MatrixProcessingAlgorithm{T, MT}(
-    params, 
-    workspace, 
-    T, 
-    @reconstruction_internals MatrixProcessingAlgorithm
-  )
+plan = RecoPlan(LoggingAlgorithm; factor = 3.0)
+algo = build(plan)
+reconstruct(algo, [1.0, 2.0])
+
+# ## Using a custom constructor for type-dependent construction
+
+# When the type parameters of an algorithm depend on the value of a setting, we need a custom constructor.
+# We disable the generated constructors and write a keyword constructor ourselves:
+
+@reconstruction constructor = false struct PrecisionAlgorithm{T <: AbstractFloat} <: AbstractImageReconstructionAlgorithm
+  scale::T
+  use_float32::Bool
 end
 
-params = MatrixProcessingParameters(rows=20, cols=30, use_float32=true)
-algo = MatrixProcessingAlgorithm(params)
-typeof(algo)
+# The macro adds a hidden field to the struct. A custom constructor passes `@reconstruction_internals` for it as the last
+# argument:
+function PrecisionAlgorithm(; scale = 1.0, use_float32 = false)
+  T = use_float32 ? Float32 : Float64
+  return PrecisionAlgorithm{T}(T(scale), use_float32, @reconstruction_internals PrecisionAlgorithm)
+end
+AbstractImageReconstruction.perform(algo::PrecisionAlgorithm{T}, data) where {T} = algo.scale .* T.(data)
+
+algo = PrecisionAlgorithm(scale = 2.0, use_float32 = true)
+reconstruct(algo, [1.0, 2.0])
+
+# Since `build` calls the keyword constructor, plans of such an algorithm work as usual:
+plan = toPlan(algo)
+plan.use_float32 = false
+typeof(build(plan))
