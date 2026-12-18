@@ -38,8 +38,7 @@ makedocs(
         ],
         "How to" => Any[
             "Serialization" => "generated/howto/serialization.md",
-            "Custom Constructors" => "generated/howto/constructors.md",
-            "Caching" => "generated/howto/caching.md",
+            "Custom Constructors and Preparation" => "generated/howto/constructors.md",
             "Observables" => "generated/howto/observables.md",
             "Multi-Threading" => "generated/howto/multi_threading.md",
             "Parameter Sweeps" => "generated/howto/sweeps.md",

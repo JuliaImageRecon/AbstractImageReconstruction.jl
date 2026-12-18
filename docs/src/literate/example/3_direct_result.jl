@@ -8,8 +8,8 @@ back_reco = RadonBackprojectionParameters(;angles)
 filter_reco = RadonFilteredBackprojectionParameters(;angles);
 
 # Then we can construct the algorithms:
-algo_back = DirectRadonAlgorithm(DirectRadonParameters(pre, back_reco))
-algo_filter = DirectRadonAlgorithm(DirectRadonParameters(pre, filter_reco));
+algo_back = DirectRadonAlgorithm(; pre, reco = back_reco)
+algo_filter = DirectRadonAlgorithm(; pre, reco = filter_reco);
 
 # And apply them to our sinograms:
 imag_back = reconstruct(algo_back, sinograms)
@@ -29,4 +29,4 @@ fig
 # To add new functionality to our direct reconstruction algorithm, we can simply add new preprocessing or reconstruction parameters and implement the according processing steps. This way we can easily extend our algorithm to support new features.
 # We can also define our own file format to store the results of our reconstruction algorithms or dispatch our preprocessing on files and pass files instead of the sinograms directly.
 
-# The way we use the algorithms here, requires the user to reconstruct the algorithm for each changed parameter. After we implement the more complex iterative reconstructions, we will take a look at how to make this process more manageable.
+# The way we use the algorithms here requires the user to construct the algorithm again for each changed parameter. After we implement the more complex iterative reconstructions, we will take a look at how to make this process more manageable.

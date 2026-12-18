@@ -1,5 +1,5 @@
 export LinkedPropertyListener
-mutable struct LinkedPropertyListener{T<:AbstractImageReconstructionParameters} <: AbstractPlanListener
+mutable struct LinkedPropertyListener{T<:PlanTarget} <: AbstractPlanListener
   plan::RecoPlan{T}
   field::Symbol
   fn::Function
@@ -50,7 +50,7 @@ end
 function loadListener!(::Type{LinkedPropertyListener}, target::RecoPlan, targetProp, dict::Dict{String, Any})
 
   # Find the root plan
-  root = parent(target)
+  root = target
   while !isnothing(parent(root))
       root = parent(root)
   end

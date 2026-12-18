@@ -1,14 +1,14 @@
 # # Interface
 # This section introduces the abstract types we need to implement for our reconstruction package and how they relate to interface and types of AbstractImageReconstruction.jl.
 
-# ## Abstract Types
+# ## Defining abstract types
 # We start by defining the abstract types we need to implement for our reconstruction package. AbstractImageReconstruction.jl provides two abstract types:
 # ```julia
 # abstract type AbstractImageReconstructionAlgorithm end
 # abstract type AbstractImageReconstructionParameters end
 # ```
-# `AbstractImageReconstructionAlgorithms` represent a given reconstruction algorithm, while `AbstractImageReconstructionParameters` represent the parameters an algorithm was constructed with.
-# Once constructed, algorithms can be used to reconstruct images repeatly and idealy without unecessary recomputations. 
+# `AbstractImageReconstructionAlgorithms` represent a given reconstruction algorithm, while `AbstractImageReconstructionParameters` represent the steps and settings of an algorithm.
+# An algorithm is a struct whose fields are its steps and settings. Once constructed, algorithms can be used to reconstruct images repeatedly.
 
 # For our package we extend these abstract types with our own abstract subtypes:
 using AbstractImageReconstruction
@@ -16,7 +16,7 @@ export AbstractRadonAlgorithm, AbstractRadonParameters, AbstractRadonPreprocessi
 abstract type AbstractRadonAlgorithm <: AbstractImageReconstructionAlgorithm end
 abstract type AbstractRadonParameters <: AbstractImageReconstructionParameters end
 
-# Later on we will have parameters that are shared between different algorithms and parameters for different processings steps of a reconstruction.
+# Later on we will have parameters that are shared between different algorithms and parameters for different processing steps of a reconstruction.
 # In our case we will have preprocessing parameters and reconstruction parameters. For these we introduce the following abstract types:
 abstract type AbstractRadonPreprocessingParameters <: AbstractRadonParameters end
 abstract type AbstractRadonReconstructionParameters <: AbstractRadonParameters end
@@ -25,24 +25,24 @@ abstract type AbstractRadonReconstructionParameters <: AbstractRadonParameters e
 abstract type AbstractDirectRadonAlgorithm <: AbstractRadonAlgorithm end
 abstract type AbstractIterativeRadonAlgorithm <: AbstractRadonAlgorithm end
 
-# ## Internal Interface
-# In AbstractImageReconstruction.jl, reconstruction algorithms are driven by *parameters*. Parameters are callable objects that implement individual processing steps.
-# A parameter type `MyParams` is expected to implement one of:
+# ## Implementing steps and algorithms
+# In AbstractImageReconstruction.jl, reconstruction algorithms are composed of *parameters*. Parameters are callable objects that implement individual processing steps.
+# An algorithm calls its steps with its own type, without type parameters. A parameter type `MyParams` is expected to implement one of:
 # ```julia
 #   (param::MyParams)(::Type{<:MyAlgorithm}, inputs...)
 #   (param::MyParams)(algo::MyAlgorithm,      inputs...)
 # ```
-# The type-based variant is preferred for pure functions; the instance-based variant allows mutation of the algorithm state. The default implementation of
+# The type-based variant is preferred: such a step depends only on its inputs and can be reused by other algorithms. The default implementation of
 # ```julia
-#   (param::AbstractImageReconstructionParameters)(algo::AbstractImageReconstructionAlgorithm, inputs...) = param(algo, inputs...) → param(typeof(algo), inputs...)
+#   (param::AbstractImageReconstructionParameters)(algo::AbstractImageReconstructionAlgorithm, inputs...) = param(algorithmtype(algo), inputs...)
 # ```
-# simply forwards to the type-based method.
+# forwards a call with an algorithm instance to the type-based method.
 
-# A reconstruction algorithm typically stores a *main* parameter. Multiple processing steps can be encoded by
-# composing parameter calls; there is no requirement to implement a strict linear pipeline.
+# An algorithm implements the method `AbstractImageReconstruction.perform(algo, inputs...)`, which passes the inputs through its steps.
+# There is no requirement to implement a strict linear pipeline.
 
 # To extend an existing algorithm with new behavior, it's enough to implement new parameters or potentially add an algorithm.
-# Later on, we will see more infrastructure of the package which focuses on parameters and their Configuration.
+# Later on, we will see more infrastructure of the package which focuses on parameters and their configuration.
 
 # Let's define a preprocessing step that we can share between our algorithms. We want to
 # allow the user to select certain frames from a time series and average them. We will use
@@ -54,7 +54,7 @@ using Statistics
   numAverages::Int64 = 1
 
   @validate begin
-    @assert numAverages >= 0 "Averages must be a positive integer"
+    @assert numAverages >= 1 "numAverages must be at least 1"
   end
 end
 function (params::RadonPreprocessingParameters)(::Type{<:AbstractRadonAlgorithm}, data::AbstractArray{T, 4}) where {T}
@@ -62,14 +62,14 @@ function (params::RadonPreprocessingParameters)(::Type{<:AbstractRadonAlgorithm}
   data = data[:, :, :, frames]
   
   if params.numAverages > 1
-    data = reshape(data, size(data)[1:3]..., params.numAverage, :)
+    data = reshape(data, size(data)[1:3]..., params.numAverages, :)
     data = dropdims(mean(data, dims = 4), dims = 4)
   end
 
   return data
 end
 
-# ## User Interface
-# A user of our package should be able to reconstruct images by calling the `reconstruct` function. This function takes an algorithm and an input and returns the reconstructed image.
-# Internally, the `reconstruct` function calls the `put!` and `take!` functions of the algorithm to pass the input and retrieve the output. Algorithms must implement these functions and are expected to have FIFO behavior.
-# However, much of this boilerplate can be created via macros, as we will see in this example.
+# ## Reconstructing images
+# A user of our package should be able to reconstruct images by calling the `reconstruct` function. This function takes an algorithm and any number of inputs and returns the reconstructed image.
+# Internally, `reconstruct` waits for the turn of the algorithm and then calls the `perform` method of the algorithm. Calls on one algorithm run one at a time, first in, first out.
+# Most of the boilerplate of an algorithm is generated by the `@reconstruction` macro, as we will see in this example.

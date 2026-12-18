@@ -1,7 +1,7 @@
 
 using Base.Iterators: product, zip
 
-export PlanSweep, plan_sweep, @plan_sweep
+export PlanSweep, @plan_sweep
 """
     PlanSweep{T}
 
@@ -52,7 +52,7 @@ function Base.show(io::IO, ::MIME"text/plain", ps::PlanSweep)
     # Show a small preview of values
     n = length(ps)
     maxpreview = 5
-    vals = n <= maxpreview ? ps.values : vcat(ps.values[1:maxpreview], ["…"])
+    vals = n <= maxpreview ? ps.values : vcat(ps.values[1:maxpreview], ["..."])
     print(io, "  values = ")
     show(io, vals)
 end
@@ -104,7 +104,7 @@ end
 
 function Base.getindex(sweep::PlanSweep, i::Int)
   if i < 1 || i > length(sweep.values)
-      throw(IndexError("index $i out of range [1, $(length(sweep.values))]"))
+      throw(BoundsError(sweep, i))
   end
   # Create copy from root, then find copy of "self" and set new value
   base_root = root(sweep.plan)
@@ -118,14 +118,14 @@ end
 
 function (sweep::PlanSweep)(i::Int)
   if i < 1 || i > length(sweep.values)
-    throw(IndexError("index $i out of range [1, $(length(sweep.values))]"))
+    throw(BoundsError(sweep, i))
   end
   return sweep.field => sweep.values[i]
 end
 
 function (sweep::ProdSweep)(i::Int)
   if i < 1 || i > length(sweep)
-    throw(IndexError("index $i out of range [1, $(length(sweep))]"))
+    throw(BoundsError(sweep, i))
   end
   indices = Tuple(CartesianIndices(Tuple(length.(sweep.sweeps))))[i].I
   return tuple((sweep_i.field => sweep_i.values[idx] for (sweep_i, idx) in zip(sweep.sweeps, indices))...)
@@ -133,14 +133,14 @@ end
 
 function (sweep::ZipSweep)(i::Int)
   if i < 1 || i > length(sweep)
-    throw(IndexError("index $i out of range [1, $(length(sweep))]"))
+    throw(BoundsError(sweep, i))
   end
   return tuple((sweep_i.field => sweep_i.values[i] for sweep_i in sweep.sweeps)...)
 end
 
 function Base.getindex(sweep::ProdSweep, i::Int)
   if i < 1 || i > length(sweep)
-      throw(IndexError("index $i out of range [1, $(length(sweep))]"))
+      throw(BoundsError(sweep, i))
   end
   base_root = root(sweep.sweeps[1].plan)
   p = copy(base_root)
@@ -155,7 +155,7 @@ end
 
 function Base.getindex(sweep::ZipSweep, i::Int)
   if i < 1 || i > length(sweep)
-      throw(IndexError("index $i out of range [1, $(length(sweep))]"))
+      throw(BoundsError(sweep, i))
   end
   base_root = root(sweep.sweeps[1].plan)
   p = copy(base_root)
@@ -251,12 +251,12 @@ function create_plan_sweep(ex)
     
     return :(PlanSweep($(esc(parent_plan)), $(esc(sweep_field)), $(esc(rhs))))
   else
-    error("Expected plan.parameter = iter notation, got $ex")
+    error("Expected plan.field = iter notation, got $ex")
   end
 end
 
 """
-    @plan_sweep plan.parameter.pre.iterations = [1, 10, 15]
+    @plan_sweep plan.reco.iterations = [1, 10, 15]
 
 Create a PlanSweep using an assignment syntax
 """
@@ -274,8 +274,8 @@ combinations of sweep values in a grid-like fashion.
 # Example
 ```julia
 iter = Iterators.product(
-  @plan_sweep(plan.parameter.reco.iterations = [1, 10, 100]),
-  @plan_sweep(plan.parameter.reco.solver = [CGNR, Kaczmarz])
+  @plan_sweep(plan.reco.iterations = [1, 10, 100]),
+  @plan_sweep(plan.reco.solver = [CGNR, Kaczmarz])
 )
 for p in iter
   algo = build(p)
@@ -314,8 +314,8 @@ The iteration yields plans where all sweeps are applied simultaneously.
 # Example
 ```julia
 iter = Iterators.zip(
-  @plan_sweep(plan.parameter.reco.iterations = [1, 10, 100]),
-  @plan_sweep(plan.parameter.reco.solver = [CGNR, Kaczmarz, FISTA])
+  @plan_sweep(plan.reco.iterations = [1, 10, 100]),
+  @plan_sweep(plan.reco.solver = [CGNR, Kaczmarz, FISTA])
 )
 for p in iter
   algo = build(p)

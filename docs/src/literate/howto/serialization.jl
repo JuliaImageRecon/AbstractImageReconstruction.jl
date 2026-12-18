@@ -14,7 +14,7 @@ include("../../literate/example/example_include_all.jl") #hide
 # Let's first create an empty RecoPlan as a template:
 pre = RadonPreprocessingParameters(frames = collect(1:3))
 back_reco = RadonBackprojectionParameters(;angles)
-algo_back = DirectRadonAlgorithm(DirectRadonParameters(pre, back_reco))
+algo_back = DirectRadonAlgorithm(; pre, reco = back_reco)
 plan = toPlan(algo_back)
 clear!(plan)
 

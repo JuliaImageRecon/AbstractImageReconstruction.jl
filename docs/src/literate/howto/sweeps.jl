@@ -23,11 +23,10 @@ reco = RecoPlan(IterativeRadonReconstructionParameters;
   iterations = 10, 
   reg = [L2Regularization(0.001)], 
   solver = CGNR)
-params = RecoPlan(IterativeRadonParameters; pre = pre, reco = reco)
-plan_template = RecoPlan(IterativeRadonAlgorithm; parameter = params)
+plan_template = RecoPlan(IterativeRadonAlgorithm; pre = pre, reco = reco)
 
 # Now create a sweep over the iterations field:
-sweep = PlanSweep(plan_template.parameter.reco, :iterations, [1, 2, 3])
+sweep = PlanSweep(plan_template.reco, :iterations, [1, 2, 3])
 
 # The sweep has a length equal to the number of values:
 length(sweep)
@@ -41,18 +40,18 @@ for plan in sweep
 end
 
 # Each iteration produces a complete RecoPlan with the field value set:
-sweep[3].parameter.reco.iterations
+sweep[3].reco.iterations
 
 # ## Using the `@plan_sweep` Macro
 # The `@plan_sweep` macro provides a more convenient syntax using assignment notation:
-sweep_macro = @plan_sweep(plan_template.parameter.reco.iterations = [1, 5, 10, 20])
+sweep_macro = @plan_sweep(plan_template.reco.iterations = [1, 5, 10, 20])
 
 # Note: The macro requires the base plan to be a variable. It parses the left-hand side to determine the parent plan and field name.
 
 # ## Grid Search with `Iterators.product`
 # When you want to explore combinations of multiple parameters, use `Iterators.product` to create a Cartesian product of sweeps:
-sweep_iterations = @plan_sweep(plan_template.parameter.reco.iterations = [5, 10, 20])
-sweep_solver = @plan_sweep(plan_template.parameter.reco.solver = [CGNR, Kaczmarz])
+sweep_iterations = @plan_sweep(plan_template.reco.iterations = [5, 10, 20])
+sweep_solver = @plan_sweep(plan_template.reco.solver = [CGNR, Kaczmarz])
 
 grid = Iterators.product(sweep_iterations, sweep_solver)
 
@@ -73,8 +72,8 @@ parameters
 iterations_list = [5, 10, 20]
 reg_values = [L2Regularization(0.0001), L2Regularization(0.001), L2Regularization(0.01)]
 
-sweep_iter = @plan_sweep(plan_template.parameter.reco.iterations = iterations_list)
-sweep_reg = @plan_sweep(plan_template.parameter.reco.reg = [[r] for r in reg_values])
+sweep_iter = @plan_sweep(plan_template.reco.iterations = iterations_list)
+sweep_reg = @plan_sweep(plan_template.reco.reg = [[r] for r in reg_values])
 
 zipped = Iterators.zip(sweep_iter, sweep_reg)
 
@@ -83,13 +82,13 @@ length(zipped)
 
 # Each iteration yields a plan with both parameters set:
 parameters = []
-for (i, plan) in enumerate(grid)
-  push!(parameters, grid(i))
+for (i, plan) in enumerate(zipped)
+  push!(parameters, zipped(i))
 end
 parameters
 
 # ## Multi-Threading
-# Sweeps can also be combined with multi-threading and caching:
+# Sweeps can also be combined with multi-threading:
 results = [similar(images, 0, 0, 0, 0) for i = 1:length(zipped)]
 Threads.@threads for i = 1:length(zipped)
   reco = reconstruct(build(zipped[i]), sinograms)

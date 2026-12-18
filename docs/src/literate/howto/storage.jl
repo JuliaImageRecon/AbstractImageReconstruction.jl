@@ -82,29 +82,23 @@ end
 
 # Let's now populate our storage with some reconstructions.
 # First, a simple direct reconstruction:
-plan = RecoPlan(DirectRadonAlgorithm; parameter = 
-  RecoPlan(DirectRadonParameters; 
-    pre = RecoPlan(RadonPreprocessingParameters),
-    reco = RecoPlan(RadonBackprojectionParameters)
-  )
+plan = RecoPlan(DirectRadonAlgorithm;
+  pre = RecoPlan(RadonPreprocessingParameters),
+  reco = RecoPlan(RadonBackprojectionParameters)
 )
 savePlan(joinpath(DEFAULT_PLANS_PATH, "direct.toml"), plan)
 
 # Then, a filtered back projection:
-plan = RecoPlan(DirectRadonAlgorithm; parameter = 
-  RecoPlan(DirectRadonParameters; 
-    pre = RecoPlan(RadonPreprocessingParameters),
-    reco = RecoPlan(RadonFilteredBackprojectionParameters)
-  )
+plan = RecoPlan(DirectRadonAlgorithm;
+  pre = RecoPlan(RadonPreprocessingParameters),
+  reco = RecoPlan(RadonFilteredBackprojectionParameters)
 )
 savePlan(joinpath(DEFAULT_PLANS_PATH, "filtered.toml"), plan)
 
 # Lastly, an iterative reconstruction:
-plan = RecoPlan(IterativeRadonAlgorithm; parameter = 
-  RecoPlan(IterativeRadonParameters; 
-    pre = RecoPlan(RadonPreprocessingParameters),
-    reco = RecoPlan(IterativeRadonReconstructionParameters)
-  )
+plan = RecoPlan(IterativeRadonAlgorithm;
+  pre = RecoPlan(RadonPreprocessingParameters),
+  reco = RecoPlan(IterativeRadonReconstructionParameters)
 )
 savePlan(joinpath(DEFAULT_PLANS_PATH, "iterative.toml"), plan)
 
@@ -152,7 +146,6 @@ fig
 # We could also define package extensions which trigger on GPU packages being loaded and add GPU-specific parameters and/or track the GPU modules.
 
 # Some further steps to flesh out such a system:
-# - Add caching of `RecoPlan`s to take advantage of cached 
 # - Keyword arguments can change plan structures and should be applied in a specific order
 # - Graphical interface to allow users full control over nested algorithms
-# - The `reconstruct` helper function currently commits type piracy since neither `String`s, `Array`s, nor the function itself are defined in `OurRadonReco`
+# - The `reconstruct` helper function commits type piracy since neither `String`s, `Array`s, nor the function itself are defined in `OurRadonReco`

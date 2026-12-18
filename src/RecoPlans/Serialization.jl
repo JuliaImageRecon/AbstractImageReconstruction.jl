@@ -289,23 +289,22 @@ function StructUtils.make(style::RecoPlanStyle, ::Type{RecoPlan}, dict::Dict{Str
     error("Not implemented yet")
   end
 end
-function StructUtils.make!(style::RecoPlanStyle, plan::RecoPlan{T}, dict::Dict{String, Any}) where {T<:AbstractImageReconstructionAlgorithm}
-  temp, _ = StructUtils.make(style, RecoPlan, dict["parameter"])
-  parent!(temp, plan)
-  setproperty!(plan, :parameter, temp)
-  return plan
-end
-function StructUtils.make!(style::RecoPlanStyle, plan::RecoPlan{T}, dict::Dict{String, Any}) where {T<:AbstractImageReconstructionParameters}
+# A lowered plan carries the type tag RecoPlan{...}
+isplandict(x) = x isa AbstractDict && startswith(string(get(x, TYPE_TAG, "")), "RecoPlan{")
+
+function StructUtils.make!(style::RecoPlanStyle, plan::RecoPlan{T}, dict::Dict{String, Any}) where {T<:PlanTarget}
   for name in propertynames(plan)
     t = type(plan, name)
     param = missing
     key = string(name)
     if haskey(dict, key)
-      if t <: AbstractImageReconstructionAlgorithm || t <: AbstractImageReconstructionParameters
-        param, _ = StructUtils.make(style, RecoPlan, dict[key])
+      value = dict[key]
+      # Fields with unconstrained type parameters have type Any, so plans are recognized by their tag
+      if t <: PlanTarget || isplandict(value)
+        param, _ = StructUtils.make(style, RecoPlan, value)
         parent!(param, plan)
-      elseif t <: Vector{<:AbstractImageReconstructionAlgorithm} || t <: Vector{<:AbstractImageReconstructionParameters}
-        param = map(x-> first(StructUtils.make(style, RecoPlan, x)), dict[key])
+      elseif t <: Vector{<:PlanTarget} || (value isa AbstractVector && !isempty(value) && all(isplandict, value))
+        param = map(x-> first(StructUtils.make(style, RecoPlan, x)), value)
         foreach(p -> parent!(p, plan), param)
       elseif t isa Union
         param = deserializeUnion(t, dict[key])
@@ -359,7 +358,7 @@ function deserializeUnion(union_type::Union, union_dict)
     return successes[1][2]
   end
 
-  # 3. Multiple members succeeded – disambiguate using metadata
+  # 3. Multiple members succeeded - disambiguate using metadata
   matches = [(m, v) for (m, v) in successes
              if string(typeof(v)) == type_str &&
                 string(parentmodule(typeof(v))) == module_str]
@@ -378,10 +377,7 @@ function deserializeUnion(union_type::Union, union_dict)
 end
 
 loadListeners!(plan, dict) = loadListeners!(plan, plan, dict)
-function loadListeners!(root::RecoPlan, plan::RecoPlan{T}, dict) where {T<:AbstractImageReconstructionAlgorithm}
-  loadListeners!(root, plan.parameter, dict["parameter"])
-end
-function loadListeners!(root::RecoPlan, plan::RecoPlan{T}, dict) where {T<:AbstractImageReconstructionParameters}
+function loadListeners!(root::RecoPlan, plan::RecoPlan{T}, dict) where {T<:PlanTarget}
   if haskey(dict, LISTENER_TAG)
     for (property, listenerDicts) in dict[LISTENER_TAG]
       for listenerDict in listenerDicts
@@ -396,7 +392,6 @@ function loadListeners!(root::RecoPlan, plan::RecoPlan{T}, dict) where {T<:Abstr
     end
   end
 end
-export loadListener
 """
     loadListener!(plan, name::Symbol, dict, modDict)
 

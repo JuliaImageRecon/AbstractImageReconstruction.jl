@@ -5,19 +5,113 @@
     iterations::Int64 = 100
   end
 
+  @reconstruction struct SerTestAlgo{P} <: AbstractTestBase
+    step::P
+    scale::Float64 = 1.0
+  end
+  AIR.perform(algo::SerTestAlgo, x) = algo.scale * algo.step.value * x
+
+  @reconstruction struct SerTwoStepAlgo{A, B} <: AbstractTestBase
+    first::A
+    second::B
+    label::String = "two step"
+  end
+  AIR.perform(algo::SerTwoStepAlgo, x) = reconstruct(algo.second, reconstruct(algo.first, x))
+
   @testset "Basic save and load" begin
-    pre = RadonPreprocessingParameters(frames = collect(1:3))
-    filter_reco = RadonFilteredBackprojectionParameters(;angles)
-    algo = DirectRadonAlgorithm(DirectRadonParameters(pre, filter_reco))
-    
+    algo = SerTestAlgo(step = SerTestParams(value = 2.0, iterations = 3), scale = 0.5)
     plan = toPlan(algo)
 
     io = IOBuffer()
     savePlan(io, plan)
     seekstart(io)
-    plan_copy = loadPlan(io, [Main, AbstractImageReconstruction, RegularizedLeastSquares, OurRadonReco])
-    
-    @test hash(parameter(build(plan))) == hash(parameter(build(plan_copy)))
+    plan_copy = loadPlan(io, [Main, AbstractImageReconstruction])
+
+    @test plan_copy isa RecoPlan{SerTestAlgo}
+    @test plan_copy.step isa RecoPlan{SerTestParams}
+    @test plan_copy.step.value == 2.0
+    @test plan_copy.step.iterations == 3
+    @test plan_copy.scale == 0.5
+    built = build(plan_copy)
+    @test built isa SerTestAlgo
+    @test reconstruct(built, 2.0) == reconstruct(algo, 2.0)
+  end
+
+  @testset "Algorithm plans have no parameter level" begin
+    algo = SerTestAlgo(step = SerTestParams(value = 2.0))
+    dict = StructUtils.lower(RecoPlanStyle(), toPlan(algo))
+    @test !haskey(dict, "parameter")
+    @test haskey(dict, "step")
+    @test haskey(dict, "scale")
+    @test dict["step"]["value"] == 2.0
+    @test dict[AbstractImageReconstruction.TYPE_TAG] == "RecoPlan{SerTestAlgo}"
+
+    io = IOBuffer()
+    savePlan(io, toPlan(algo))
+    seekstart(io)
+    toml = TOML.parse(io)
+    @test !haskey(toml, "parameter")
+    @test haskey(toml, "step")
+  end
+
+  @testset "Round-trip with nested algorithms" begin
+    first_algo = SerTestAlgo(step = SerTestParams(value = 2.0), scale = 3.0)
+    second_algo = SerTestAlgo(step = SerTestParams(value = 0.5, iterations = 7))
+    algo = SerTwoStepAlgo(first = first_algo, second = second_algo, label = "saved")
+    plan = toPlan(algo)
+
+    mktempdir() do dir
+      filepath = joinpath(dir, "algorithm_plan.toml")
+      savePlan(filepath, plan)
+      loaded = loadPlan(filepath, [Main, AbstractImageReconstruction])
+
+      @test loaded isa RecoPlan{SerTwoStepAlgo}
+      @test loaded.first isa RecoPlan{SerTestAlgo}
+      @test loaded.second isa RecoPlan{SerTestAlgo}
+      @test loaded.first.step isa RecoPlan{SerTestParams}
+      @test loaded.first.scale == 3.0
+      @test loaded.second.step.iterations == 7
+      @test loaded.label == "saved"
+      @test AbstractTrees.parent(loaded.first) === loaded
+      @test AbstractTrees.parent(loaded.first.step) === loaded.first
+
+      built = build(loaded)
+      @test built isa SerTwoStepAlgo
+      @test built.first isa SerTestAlgo
+      @test reconstruct(built, 1.0) == reconstruct(algo, 1.0)
+    end
+  end
+
+  @testset "Round-trip with algorithm in parameter" begin
+    @parameter struct SerAlgoHolder <: AbstractTestParameters
+      algo::AbstractTestBase
+      count::Int = 0
+    end
+    holder = SerAlgoHolder(algo = SerTestAlgo(step = SerTestParams(value = 4.0)), count = 2)
+
+    io = IOBuffer()
+    savePlan(io, toPlan(holder))
+    seekstart(io)
+    loaded = loadPlan(io, [Main, AbstractImageReconstruction])
+    @test loaded isa RecoPlan{SerAlgoHolder}
+    @test loaded.algo isa RecoPlan{SerTestAlgo}
+    @test loaded.algo.step.value == 4.0
+    built = build(loaded)
+    @test built.algo isa SerTestAlgo
+    @test built.count == 2
+  end
+
+  @testset "Partial algorithm plan round-trip" begin
+    plan = RecoPlan(SerTestAlgo; step = RecoPlan(SerTestParams))
+    io = IOBuffer()
+    savePlan(io, plan)
+    seekstart(io)
+    loaded = loadPlan(io, [Main, AbstractImageReconstruction])
+    @test loaded isa RecoPlan{SerTestAlgo}
+    @test ismissing(loaded.scale)
+    @test loaded.step isa RecoPlan{SerTestParams}
+    @test ismissing(loaded.step.value)
+    @test build(loaded).scale == 1.0
   end
 
   @testset "RecoPlan lower - basic" begin
@@ -235,27 +329,25 @@
   end
 
   @testset "Make RecoPlan for algorithm" begin
-    @reconstruction struct SerTestAlgo <: AbstractTestBase
-      @parameter parameter::SerTestParams
-    end
-    
     param_dict = Dict{String, Any}(
       AbstractImageReconstruction.MODULE_TAG => string(parentmodule(SerTestParams)),
       AbstractImageReconstruction.TYPE_TAG => "RecoPlan{SerTestParams}",
       "value" => 2.0
     )
-    
+
     algo_dict = Dict{String, Any}(
       AbstractImageReconstruction.MODULE_TAG => string(parentmodule(SerTestAlgo)),
       AbstractImageReconstruction.TYPE_TAG => "RecoPlan{SerTestAlgo}",
-      "parameter" => param_dict
+      "step" => param_dict,
+      "scale" => 3.0
     )
-    
+
     with(MODULE_DICT => AbstractImageReconstruction.ModuleDict([Main])) do
       plan, _ = StructUtils.make(RecoPlanStyle(), RecoPlan, algo_dict)
       @test plan isa RecoPlan{SerTestAlgo}
-      @test plan.parameter isa RecoPlan{SerTestParams}
-      @test plan.parameter.value == 2.0
+      @test plan.step isa RecoPlan{SerTestParams}
+      @test plan.step.value == 2.0
+      @test plan.scale == 3.0
     end
   end
 
@@ -294,12 +386,12 @@
   end
 
   @testset "Round-trip with nested plans" begin
-    @chain struct NestedChain <: AbstractTestParameters
+    @chain struct NestedStepChain <: AbstractTestParameters
       step1::SerTestParams
       step2::SerTestParams
     end
     
-    outer = RecoPlan(NestedChain)
+    outer = RecoPlan(NestedStepChain)
     outer.step1 = RecoPlan(SerTestParams; value=1.5, iterations=50)
     outer.step2 = RecoPlan(SerTestParams; value=2.5, iterations=100)
     
@@ -309,7 +401,7 @@
     
     loaded = loadPlan(io, [Main])
     
-    @test loaded isa RecoPlan{NestedChain}
+    @test loaded isa RecoPlan{NestedStepChain}
     @test loaded.step1 isa RecoPlan{SerTestParams}
     @test loaded.step2 isa RecoPlan{SerTestParams}
     @test loaded.step1.value == 1.5
@@ -446,23 +538,21 @@
   end
 
   @testset "Build after load preserves structure" begin
-    pre = RadonPreprocessingParameters(frames = collect(1:3))
-    filter_reco = RadonFilteredBackprojectionParameters(;angles)
-    algo = DirectRadonAlgorithm(DirectRadonParameters(pre, filter_reco))
-    
+    algo = SerTwoStepAlgo(first = SerTestAlgo(step = SerTestParams()), second = SerTestAlgo(step = SerTestParams()))
     plan = toPlan(algo)
-    
+
     io = IOBuffer()
     savePlan(io, plan)
     seekstart(io)
-    
-    loaded_plan = loadPlan(io, [Main, AbstractImageReconstruction, RegularizedLeastSquares, OurRadonReco])
-    
+
+    loaded_plan = loadPlan(io, [Main, AbstractImageReconstruction])
+
     built_original = build(plan)
     built_loaded = build(loaded_plan)
-    
+
     @test typeof(built_original) == typeof(built_loaded)
-    @test typeof(parameter(built_original)) == typeof(parameter(built_loaded))
+    @test typeof(built_original.first) == typeof(built_loaded.first)
+    @test typeof(built_original.first.step) == typeof(built_loaded.first.step)
   end
 
   @testset "Parametric types serialization" begin

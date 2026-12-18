@@ -1,5 +1,7 @@
 export AbstractRecoPlan, RecoPlan
-abstract type AbstractRecoPlan{T<:Union{AbstractImageReconstructionParameters, AbstractImageReconstructionAlgorithm}} end
+# Types that a plan describes: parameters and algorithms are nodes of a plan tree
+const PlanTarget = Union{AbstractImageReconstructionParameters, AbstractImageReconstructionAlgorithm}
+abstract type AbstractRecoPlan{T<:PlanTarget} end
 """
     RecoPlan{T <: Union{AbstractImageReconstructionParameters, AbstractImageReconstructionAlgorithm}}
 
@@ -14,29 +16,18 @@ mutable struct RecoPlan{T} <: AbstractRecoPlan{T}
   parent::Union{Nothing, AbstractRecoPlan}
   values::Dict{Symbol, Observable{Any}}
   """
-      RecoPlan(::Type{T}; kwargs...) where {T<:AbstractImageReconstructionParameters}
+      RecoPlan(::Type{T}; kwargs...) where {T <: Union{AbstractImageReconstructionParameters,
+                                                       AbstractImageReconstructionAlgorithm}}
 
   Construct a RecoPlan of type `T` and set the properties with the given keyword arguments.
   """
-  function RecoPlan(::Type{T}; kwargs...) where {T<:AbstractImageReconstructionParameters}
+  function RecoPlan(::Type{T}; kwargs...) where {T<:PlanTarget}
     dict = Dict{Symbol, Observable{Any}}()
-    for field in filter(f -> !startswith(string(f), "_"), fieldnames(T))
-      dict[field] =  Observable{Any}(missing)
+    for field in visiblefields(T)
+      dict[field] = Observable{Any}(missing)
     end
     plan = new{getfield(parentmodule(T), nameof(T))}(nothing, dict)
     setAll!(plan; kwargs...)
-    return plan
-  end
-  """
-      RecoPlan(::Type{T}; parameter = missing) where {T<:AbstractImageReconstructionAlgorithm}
-  
-  Construct a RecoPlan of type `T` and set the main parameter of the algorithm.
-  """
-  function RecoPlan(::Type{T}; parameter = missing) where {T<:AbstractImageReconstructionAlgorithm}
-    dict = Dict{Symbol, Observable{Any}}()
-    dict[:parameter] = Observable{Any}(missing)
-    plan = new{getfield(parentmodule(T), nameof(T))}(nothing, dict)
-    setproperty!(plan, :parameter, parameter)
     return plan
   end
 end
@@ -79,17 +70,8 @@ function AbstractTrees.children(plan::RecoPlan)
 end
 
 export types, type
-types(::AbstractRecoPlan{T}) where {T<:AbstractImageReconstructionParameters} = fieldtypes(T)
-type(::AbstractRecoPlan{T}, name::Symbol) where {T<:AbstractImageReconstructionParameters} = fieldtype(T, name)
-
-function type(plan::AbstractRecoPlan{T}, name::Symbol) where {T<:AbstractImageReconstructionAlgorithm}
-  if name == :parameter
-    return RecoPlan
-  else
-    error("type $(typeof(plan)) has no field $name")
-  end
-end
-types(::AbstractRecoPlan{T}) where {T<:AbstractImageReconstructionAlgorithm} = [type(plan, name) for name in propertynames(plan)]
+types(::AbstractRecoPlan{T}) where {T<:PlanTarget} = Tuple(fieldtype(T, name) for name in visiblefields(T))
+type(::AbstractRecoPlan{T}, name::Symbol) where {T<:PlanTarget} = fieldtype(T, name)
 
 """
     setproperty!(plan::RecoPlan{T}, name::Symbol, x::X) where {T, X}
@@ -119,7 +101,7 @@ validvalue(plan, t::Type{T}, value::Missing) where T = true
 validvalue(plan, ::Type{T}, value::X) where {T, X <: T} = true
 validvalue(plan, ::Type{T}, value::AbstractRecoPlan{<:T}) where T = true
 # RecoPlans are stripped of parameters
-validvalue(plan, t::UnionAll, ::AbstractRecoPlan{T}) where T = T <: t || T <: Base.typename(t).wrapper # Last case doesnt work for Union{...} that is a UnionAll, such as ProcessCache Unio
+validvalue(plan, t::UnionAll, ::AbstractRecoPlan{T}) where T = T <: t || T <: Base.typename(t).wrapper
 validvalue(plan, t::Type{Union}, value) = validvalue(plan, t.a, value) || validvalue(plan, t.b, value)
 validvalue(plan, t, value) = false
 validvalue(plan, ::Type{arrT}, value::AbstractArray) where {T, arrT <: AbstractArray{T}} = all(x -> validvalue(plan, T, x), value)
@@ -128,7 +110,7 @@ validvalue(plan, ::Type{arrT}, value::AbstractArray) where {T, arrT <: AbstractA
 
 export setAll!
 """
-    setAll!(plan::RecoPlan{T}, name::Symbol, x) where {T<:AbstractImageReconstructionParameters}
+    setAll!(plan::RecoPlan, name::Symbol, x)
 
 Recursively set the property `name` of each nested `RecoPlan` of `plan` to `x`.
 """
@@ -146,7 +128,7 @@ function setAll!(plan::AbstractRecoPlan, name::Symbol, x)
   return nothing
 end
 
-function setAll!(plan::RecoPlan{T}, name::Symbol, x, set, found) where {T<:AbstractImageReconstructionParameters}
+function setAll!(plan::RecoPlan{T}, name::Symbol, x, set, found) where {T<:PlanTarget}
   fields = getfield(plan, :values)
   
   # Filter out nested plans
@@ -173,7 +155,6 @@ function setAll!(plan::RecoPlan{T}, name::Symbol, x, set, found) where {T<:Abstr
   return nothing
 end
 setAll!(plans::AbstractArray{<:AbstractRecoPlan}, name::Symbol, args...) = foreach(p -> setAll!(p, name, args...), plans) 
-setAll!(plan::RecoPlan{<:AbstractImageReconstructionAlgorithm}, name::Symbol, args...) = setAll!(plan.parameter, name, args...)
 """
     setAll!(plan::AbstractRecoPlan; kwargs...)
 
@@ -194,11 +175,11 @@ setAll!(plan::AbstractRecoPlan, dict::Dict{String, Any}) = setAll!(plan, Dict{Sy
 
 export clear!
 """
-    clear!(plan::RecoPlan{T}, preserve::Bool = true) where {T<:AbstractImageReconstructionParameters}
+    clear!(plan::RecoPlan, preserve::Bool = true)
 
 Clear all properties of `plan`. If `preserve` is `true`, nested `RecoPlan`s are preserved.
 """
-function clear!(plan::RecoPlan{T}, preserve::Bool = true) where {T<:AbstractImageReconstructionParameters}
+function clear!(plan::RecoPlan{T}, preserve::Bool = true) where {T<:PlanTarget}
   dict = getfield(plan, :values)
   for key in keys(dict)
     value = dict[key][]
@@ -211,7 +192,6 @@ function clear!(plan::RecoPlan{T}, preserve::Bool = true) where {T<:AbstractImag
   end
   return plan
 end
-clear!(plan::RecoPlan{T}, preserve::Bool = true) where {T<:AbstractImageReconstructionAlgorithm} = clear!(plan.parameter, preserve)
 
 function Base.copy(plan::RecoPlan{T}) where {T}
   # Old storage
@@ -289,67 +269,56 @@ export build
 """
     build(plan::RecoPlan{T}) where {T}
 
-Recursively build a plan from a `RecoPlan` by converting all properties to their actual values using keyword argument constructors.
+Recursively build a plan from a `RecoPlan` by converting all properties to their actual values using keyword argument
+constructors. Missing properties are left out, so that the constructor uses its defaults.
+
+An algorithm is then prepared with [`prepare`](@ref AbstractImageReconstruction.prepare) in a turn of the algorithm.
 """
-function build(plan::RecoPlan{T}) where {T<:AbstractImageReconstructionParameters}
+function build(plan::RecoPlan{T}) where {T<:PlanTarget}
   fields = Dict{Symbol, Any}()
-  # Retrieve key-value (property-value) pairs of the plan
-  for (k, v) in getfield(plan, :values)
-    fields[k] = Observables.to_value(v)
+  for (name, value) in getfield(plan, :values)
+    value = Observables.to_value(value)
+    # Recursively build nested plans
+    if value isa RecoPlan || value isa AbstractArray{<:RecoPlan}
+      value = build(value)
+    end
+    # Remove missing values
+    ismissing(value) || (fields[name] = value)
   end
-
-  # Recursively build nested plans
-  nestedPlans = filter(entry -> isa(last(entry), RecoPlan) || isa(last(entry), AbstractArray{<:RecoPlan}), fields)
-  for (name, nested) in nestedPlans
-    fields[name] = build(nested)
-  end
-
-  # Remove missing values
-  fields = filter(entry -> !ismissing(last(entry)), fields)
-  
-  return T(;fields...)
+  return finish(T(; fields...))
 end
 build(plans::AbstractArray{<:RecoPlan}) = map(build, plans)
-function build(plan::AbstractRecoPlan{T}) where {T<:AbstractImageReconstructionAlgorithm}
-  parameter = build(getproperty(plan, :parameter))
-  return T(parameter)
+
+finish(param::AbstractImageReconstructionParameters) = param
+function finish(algo::AbstractImageReconstructionAlgorithm)
+  lock(() -> prepare(algo), algo)
+  return algo
 end
 
 export toPlan
 """
-    toPlan(param::Union{AbstractImageReconstructionParameters, AbstractImageReconstructionAlgorithm})
-  
-Convert an `AbstractImageReconstructionParameters` or `AbstractImageReconstructionAlgorithm` to a (nested) `RecoPlan`.
+    toPlan(value::Union{AbstractImageReconstructionParameters, AbstractImageReconstructionAlgorithm})
+
+Convert parameters or an algorithm to a (nested) `RecoPlan` of their visible fields.
 """
-function toPlan(param::AbstractImageReconstructionParameters)
-  args = Dict{Symbol, Any}()
-  plan = RecoPlan(typeof(param))
-  for field in fieldnames(typeof(param))
-    value = getproperty(param, field)
-    if typeof(value) <: AbstractImageReconstructionParameters || typeof(value) <: AbstractImageReconstructionAlgorithm
-      args[field] = toPlan(plan, value)
-    else
-      args[field] = value
+function toPlan(value::PlanTarget)
+  plan = RecoPlan(typeof(value))
+  for field in visiblefields(typeof(value))
+    x = getfield(value, field)
+    if x isa PlanTarget
+      x = toPlan(plan, x)
     end
+    Base.setproperty!(plan, field, x)
   end
-  setAll!(plan; args...)
   return plan
 end
 function toPlan(parent::AbstractRecoPlan, x)
   plan = toPlan(x)
   parent!(plan, parent)
   return plan
-end 
-toPlan(algo::AbstractImageReconstructionAlgorithm) = toPlan(algo, parameter(algo))
-toPlan(algo::AbstractImageReconstructionAlgorithm, params::AbstractImageReconstructionParameters) = toPlan(typeof(algo), params) 
-function toPlan(::Type{T}, params::AbstractImageReconstructionParameters) where {T<:AbstractImageReconstructionAlgorithm}
-  plan = RecoPlan(T)
-  Base.setproperty!(plan, :parameter, toPlan(plan, params))
-  return plan
 end
 
 include("Serialization.jl")
 include("Show.jl")
 include("Listeners.jl")
-include("Cache.jl")
 include("Sweeps.jl")

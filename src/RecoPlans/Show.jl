@@ -1,8 +1,4 @@
-function Base.show(io::IO, plan::RecoPlan{T}) where {T <: AbstractImageReconstructionAlgorithm}
-  print(io, "RecoPlan{$T}")
-end
-
-function Base.show(io::IO, plan::RecoPlan{T}) where {T <: AbstractImageReconstructionParameters}
+function Base.show(io::IO, plan::RecoPlan{T}) where {T}
   print(io, "RecoPlan{$T}($(join(propertynames(plan), ", ")))")
 end
 
@@ -15,9 +11,9 @@ function Base.show(io::IO, ::MIME"text/plain", plan::AbstractRecoPlan{T}) where 
 end
 
 const INDENT = "   "
-const PIPE   = "│  "
-const TEE    = "├─ "
-const ELBOW  = "└─ "
+const PIPE   = "\u2502  "
+const TEE    = "\u251c\u2500 "
+const ELBOW  = "\u2514\u2500 "
 
 
 function showtree(io::IO, plan::RecoPlan{T}, indent::String = "", depth::Int=1) where {T}
