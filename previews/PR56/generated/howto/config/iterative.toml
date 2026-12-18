@@ -1,0 +1,10 @@
+_type = "RecoPlan{IterativeRadonAlgorithm}"
+_module = "Main.__atexample__named__storage.OurRadonReco"
+
+[reco]
+_type = "RecoPlan{IterativeRadonReconstructionParameters}"
+_module = "Main.__atexample__named__storage.OurRadonReco"
+
+[pre]
+_type = "RecoPlan{RadonPreprocessingParameters}"
+_module = "Main.__atexample__named__storage.OurRadonReco"

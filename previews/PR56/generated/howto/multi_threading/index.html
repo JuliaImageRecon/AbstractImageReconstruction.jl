@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Multi-Threading · AbstractImageReconstruction.jl</title><meta name="title" content="Multi-Threading · AbstractImageReconstruction.jl"/><meta property="og:title" content="Multi-Threading · AbstractImageReconstruction.jl"/><meta property="twitter:title" content="Multi-Threading · AbstractImageReconstruction.jl"/><meta name="description" content="Documentation for AbstractImageReconstruction.jl."/><meta property="og:description" content="Documentation for AbstractImageReconstruction.jl."/><meta property="twitter:description" content="Documentation for AbstractImageReconstruction.jl."/><meta property="og:url" content="https://github.com/JuliaImageRecon/AbstractImageReconstruction.jl/generated/howto/multi_threading/"/><meta property="twitter:url" content="https://github.com/JuliaImageRecon/AbstractImageReconstruction.jl/generated/howto/multi_threading/"/><link rel="canonical" href="https://github.com/JuliaImageRecon/AbstractImageReconstruction.jl/generated/howto/multi_threading/"/><script data-outdated-warner src="../../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../../assets/documenter.js"></script><script src="../../../search_index.js"></script><script src="../../../siteinfo.js"></script><script src="../../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../../">AbstractImageReconstruction.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../../">Home</a></li><li><input class="collapse-toggle" id="menuitem-2" type="checkbox"/><label class="tocitem" for="menuitem-2"><span class="docs-label">Example: Radon Reconstruction Package</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../../../example_intro/">Introduction</a></li><li><a class="tocitem" href="../../example/0_radon_data/">Radon Data</a></li><li><a class="tocitem" href="../../example/1_interface/">Interface</a></li><li><a class="tocitem" href="../../example/2_direct/">Direct Reconstruction</a></li><li><a class="tocitem" href="../../example/3_direct_result/">Direct Reconstruction Result</a></li><li><a class="tocitem" href="../../example/4_iterative/">Iterative Reconstruction</a></li><li><a class="tocitem" href="../../example/5_iterative_result/">Iterative Reconstruction Result</a></li></ul></li><li><input class="collapse-toggle" id="menuitem-3" type="checkbox" checked/><label class="tocitem" for="menuitem-3"><span class="docs-label">How to</span><i class="docs-chevron"></i></label><ul class="collapsed"><li><a class="tocitem" href="../serialization/">Serialization</a></li><li><a class="tocitem" href="../constructors/">Custom Constructors and Preparation</a></li><li><a class="tocitem" href="../setting/">Setting Properties</a></li><li><a class="tocitem" href="../observing/">Observing and Linking Properties</a></li><li class="is-active"><a class="tocitem" href>Multi-Threading</a><ul class="internal"><li><a class="tocitem" href="#Reconstructing-online"><span>Reconstructing online</span></a></li><li><a class="tocitem" href="#Multi-threaded-steps"><span>Multi-threaded steps</span></a></li></ul></li><li><a class="tocitem" href="../sweeps/">Parameter Sweeps</a></li><li><a class="tocitem" href="../caching/">Caching Results</a></li><li><a class="tocitem" href="../storage/">Plan Storage and Usability</a></li></ul></li><li><a class="tocitem" href="../../../API/api/">API Reference</a></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">How to</a></li><li class="is-active"><a href>Multi-Threading</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Multi-Threading</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/JuliaImageRecon/AbstractImageReconstruction.jl/blob/main/docs/src/literate/howto/multi_threading.jl#" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Multi-Threading"><a class="docs-heading-anchor" href="#Multi-Threading">Multi-Threading</a><a id="Multi-Threading-1"></a><a class="docs-heading-anchor-permalink" href="#Multi-Threading" title="Permalink"></a></h1><p><code>AbstractImageReconstruction</code> runs the calls on one algorithm one at a time. <code>reconstruct</code> waits for the turn of the algorithm, and calls run first in, first out. The motivation behind this choice is that the nature of computations within an algorithm heavily impacts if multi-threading is beneficial or not. For example, consider a GPU-accelerated reconstruction. There it might be faster to sequentially process all images on the GPU instead of processing them in parallel. Or consider the preprocessing step of the Radon example where we average our data. If we were to extend our algorithm to read sinograms from a file, it might be inefficient to partially read and average frames from the file in parallel. Instead it would be more efficient to read the required file in one go and then average the frames in parallel. Therefore, the actual runtime behavior is intended to be an implementation detail of an algorithm which is abstracted behind <code>reconstruct</code>.</p><p>In the following we will explore the results of this design decision. If we consider an algorithm such as:</p><pre><code class="language-julia hljs">plan = RecoPlan(IterativeRadonAlgorithm,
+  pre = RecoPlan(RadonPreprocessingParameters, frames = collect(1:5)),
+  reco = RecoPlan(IterativeRadonReconstructionParameters, eltype = eltype(sinograms), shape = size(images)[1:3], angles = angles,
+            iterations = 20, reg = [L2Regularization(0.001), PositiveRegularization()], solver = CGNR)
+)
+algo = build(plan)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Main.OurRadonReco.IterativeRadonAlgorithm{Main.OurRadonReco.RadonPreprocessingParameters, Main.OurRadonReco.IterativeRadonReconstructionParameters{Float32, RegularizedLeastSquares.CGNR, RegularizedLeastSquares.AbstractRegularization, 3}}(Main.OurRadonReco.RadonPreprocessingParameters([1, 2, 3, 4, 5], 1), Main.OurRadonReco.IterativeRadonReconstructionParameters{Float32, RegularizedLeastSquares.CGNR, RegularizedLeastSquares.AbstractRegularization, 3}(Float32, RegularizedLeastSquares.CGNR, 20, RegularizedLeastSquares.AbstractRegularization[RegularizedLeastSquares.L2Regularization{Float64}(0.001), RegularizedLeastSquares.PositiveRegularization()], (32, 32, 32), [0.0, 0.06544984694978735, 0.1308996938995747, 0.19634954084936207, 0.2617993877991494, 0.3272492347489368, 0.39269908169872414, 0.4581489286485115, 0.5235987755982988, 0.5890486225480862  …  2.4870941840919194, 2.552544031041707, 2.6179938779914944, 2.6834437249412817, 2.748893571891069, 2.8143434188408563, 2.8797932657906435, 2.945243112740431, 3.0106929596902186, 3.076142806640006]))</code></pre><p>which acts on one frame at a time, we could in theory do:</p><pre><code class="language-julia hljs">Threads.@threads for i = 1:size(sinograms, 4)
+ res = reconstruct(algo, sinograms[:, :, :, i:i])
+ # Store res
+end</code></pre><p>Since calls on one algorithm run one at a time, this will not actually run in parallel. Instead each task waits for the reconstructions that arrived before it to finish. Each call returns its own result, so no task receives the result of another one.</p><p>If a user wants to explicitly use multi-threading, we could use the plan to create a new algorithm for each task:</p><pre><code class="language-julia hljs">Threads.@threads for i = 1:size(sinograms, 4)
+  algo = build(plan)
+  res = reconstruct(algo, sinograms[:, :, :, i:i])
+  # Store res
+end</code></pre><p>This way each task has its own algorithm and can run in parallel. As mentioned before, this parallelization might not be the most efficient parallel reconstruction, both in terms of memory and runtime.</p><h2 id="Reconstructing-online"><a class="docs-heading-anchor" href="#Reconstructing-online">Reconstructing online</a><a id="Reconstructing-online-1"></a><a class="docs-heading-anchor-permalink" href="#Reconstructing-online" title="Permalink"></a></h2><p>An online reconstruction receives frames from a running measurement. If the measurement is faster than the reconstruction, we can show the newest frame and skip the frames that arrive while the algorithm is busy. <code>isready(algo)</code> is <code>true</code> if no call of the algorithm is running or waiting, and <code>wait(algo)</code> blocks until that is the case.</p><p>Our online algorithm reconstructs every frame it receives:</p><pre><code class="language-julia hljs">plan.pre.frames = Int64[]
+online = build(plan)
+frames = [sinograms[:, :, :, i:i] for i = 1:size(sinograms, 4)]
+
+shown = Int[]
+display_frame((index, image)) = push!(shown, index) # an application would display the image here
+
+let running = nothing
+  for (index, frame) in enumerate(frames)
+    if isready(online)
+      running === nothing || display_frame(fetch(running))
+      running = Threads.@spawn (index, reconstruct(online, frame))
+    end
+    sleep(0.1) # the next frame arrives
+  end
+  running === nothing || display_frame(fetch(running))
+end
+shown</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">1-element Vector{Int64}:
+ 1</code></pre><p>The indices of the skipped frames:</p><pre><code class="language-julia hljs">setdiff(1:length(frames), shown)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">4-element Vector{Int64}:
+ 2
+ 3
+ 4
+ 5</code></pre><p><code>shown</code> holds the indices of the frames whose reconstructions were displayed. The skipped frames arrived while the algorithm was busy; how many are skipped depends on how fast the reconstruction is compared to the measurement.</p><p>The result of each call belongs to the task that made it. <code>isready</code> can change right after it was read; a call made then waits for its turn and is still correct. The order of the turns is the order in which the calls arrive at the algorithm. Tasks started at the same time, for example with <code>Threads.@spawn</code>, may arrive in either order.</p><h2 id="Multi-threaded-steps"><a class="docs-heading-anchor" href="#Multi-threaded-steps">Multi-threaded steps</a><a id="Multi-threaded-steps-1"></a><a class="docs-heading-anchor-permalink" href="#Multi-threaded-steps" title="Permalink"></a></h2><p>To further improve the performance of the reconstruction, we could implement specific multi-threaded processing steps for our algorithms. As an example, we will implement parallel processing for the iterative solver:</p><pre><code class="language-julia hljs">@parameter struct ThreadedIterativeReconstructionParameters{T, S &lt;: AbstractLinearSolver, R &lt;: AbstractRegularization, N} &lt;: AbstractIterativeRadonReconstructionParameters
+  eltype::Type{T} = Float64
+  solver::Type{S}
+  iterations::Int64
+  reg::Vector{R}
+  shape::NTuple{N, Int64}
+  angles::Vector{Float64}
+end</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">()</code></pre><p>Our parameters are identical to the iterative reconstruction parameters from the iterative example. We only differ in the type of the parameters. This allows us to dispatch on the type of the parameters and implement a different processing step for the threaded version:</p><pre><code class="language-julia hljs">function (params::ThreadedIterativeReconstructionParameters)(::Type{&lt;:AbstractIterativeRadonAlgorithm}, op, data::AbstractArray{T, 4}) where {T}
+
+  result = similar(data, params.shape..., size(data, 4))
+
+  Threads.@threads for i = 1:size(data, 4)
+    solver = createLinearSolver(params.solver, op; AHA = normalOperator(op), iterations = params.iterations, reg = params.reg)
+    result[:, :, :, i] = solve!(solver, vec(data[:, :, :, i]))
+  end
+
+  return result
+end</code></pre><p>We reuse the operator in all tasks but construct a solver for each task, since a solver keeps the state of its iteration.</p><p>Our multi-threaded reconstruction can be constructed and used just like the single-threaded one:</p><pre><code class="language-julia hljs">plan.pre.frames = collect(1:size(sinograms, 4))
+plan.reco = RecoPlan(ThreadedIterativeReconstructionParameters, eltype = eltype(sinograms), shape = size(images)[1:3], angles = angles,
+            iterations = 20, reg = [L2Regularization(0.001), PositiveRegularization()], solver = CGNR)
+
+algo = build(plan)
+imag_iter = reconstruct(algo, sinograms)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">32×32×32×5 Array{Float32, 4}:
+[:, :, 1, 1] =
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ ⋮                        ⋮              ⋱  ⋮                        ⋮    
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+
+[:, :, 2, 1] =
+ 0.0          0.00108728   0.0          …  0.0010874    0.0
+ 0.00144645   0.0          0.00365384      0.0          0.00144658
+ 0.0          0.00402967   0.0             0.00402956   0.0
+ 0.00173629   0.0          0.00643589      0.0          0.00173634
+ 0.0          0.000492664  0.0             0.00049255   0.0
+ 0.0          0.00409069   0.0          …  0.00409082   0.0
+ 0.000891866  0.0          0.00184461      0.0          0.000892012
+ 0.0          0.0          0.0             0.0          0.0
+ 0.0          0.000264406  0.0             0.000264186  0.0
+ 0.0          0.0          0.000236053     0.0          0.0
+ ⋮                                      ⋱  ⋮            
+ 0.0          0.000264425  0.0             0.000264794  0.0
+ 0.0          0.0          0.0             0.0          0.0
+ 0.000891707  0.0          0.0018449    …  0.0          0.000891969
+ 0.0          0.00409061   0.0             0.00409098   0.0
+ 0.0          0.000492615  0.0             0.000492701  0.0
+ 0.00173621   0.0          0.00643553      0.0          0.00173645
+ 0.0          0.00402964   0.0             0.00403004   0.0
+ 0.00144665   0.0          0.00365392   …  0.0          0.00144661
+ 0.0          0.00108758   0.0             0.00108741   0.0
+
+[:, :, 3, 1] =
+ 0.0          0.0041486    0.0          …  0.00431669  0.0
+ 0.000568244  0.000155741  0.00134736      0.0         0.000364857
+ 0.00042623   0.0          0.0026772       0.0         0.0
+ 0.00105305   0.00157362   0.0             0.0         0.00294941
+ 0.0          0.0          0.00102696      0.00152426  0.0
+ 0.00434814   0.0          0.00166479   …  0.0         0.00496733
+ 0.0          0.00292871   0.0             0.00425283  0.0
+ 0.00151541   0.0          0.000453467     0.0         0.000373266
+ 0.000689424  0.00288734   0.0             0.0036467   0.00155287
+ 0.0          0.000215631  0.000852629     0.0         0.0
+ ⋮                                      ⋱  ⋮           
+ 0.000687659  0.00288779   0.0             0.00364425  0.00155253
+ 0.00151474   0.0          0.00045206      0.0         0.000371906
+ 0.0          0.00292929   0.0          …  0.00425031  0.0
+ 0.00434888   0.0          0.00166273      0.0         0.00496691
+ 0.0          0.0          0.00102663      0.001523    0.0
+ 0.00105335   0.00157223   0.0             0.0         0.00294997
+ 0.000425809  0.0          0.00267526      0.0         0.0
+ 0.000565427  0.000155192  0.00134626   …  0.0         0.000363377
+ 0.0          0.00414666   0.0             0.0043161   0.0
+
+;;; … 
+
+[:, :, 30, 1] =
+ 0.0          0.0041486    0.0          …  0.00431669  0.0
+ 0.000568244  0.000155741  0.00134736      0.0         0.000364857
+ 0.00042623   0.0          0.0026772       0.0         0.0
+ 0.00105305   0.00157362   0.0             0.0         0.00294941
+ 0.0          0.0          0.00102696      0.00152426  0.0
+ 0.00434814   0.0          0.00166479   …  0.0         0.00496733
+ 0.0          0.00292871   0.0             0.00425283  0.0
+ 0.00151541   0.0          0.000453467     0.0         0.000373266
+ 0.000689424  0.00288734   0.0             0.0036467   0.00155287
+ 0.0          0.000215631  0.000852629     0.0         0.0
+ ⋮                                      ⋱  ⋮           
+ 0.000687659  0.00288779   0.0             0.00364425  0.00155253
+ 0.00151474   0.0          0.00045206      0.0         0.000371906
+ 0.0          0.00292929   0.0          …  0.00425031  0.0
+ 0.00434888   0.0          0.00166273      0.0         0.00496691
+ 0.0          0.0          0.00102663      0.001523    0.0
+ 0.00105335   0.00157223   0.0             0.0         0.00294997
+ 0.000425809  0.0          0.00267526      0.0         0.0
+ 0.000565427  0.000155192  0.00134626   …  0.0         0.000363377
+ 0.0          0.00414666   0.0             0.0043161   0.0
+
+[:, :, 31, 1] =
+ 0.0          0.00108728   0.0          …  0.0010874    0.0
+ 0.00144645   0.0          0.00365384      0.0          0.00144658
+ 0.0          0.00402967   0.0             0.00402956   0.0
+ 0.00173629   0.0          0.00643589      0.0          0.00173634
+ 0.0          0.000492664  0.0             0.00049255   0.0
+ 0.0          0.00409069   0.0          …  0.00409082   0.0
+ 0.000891866  0.0          0.00184461      0.0          0.000892012
+ 0.0          0.0          0.0             0.0          0.0
+ 0.0          0.000264406  0.0             0.000264186  0.0
+ 0.0          0.0          0.000236053     0.0          0.0
+ ⋮                                      ⋱  ⋮            
+ 0.0          0.000264425  0.0             0.000264794  0.0
+ 0.0          0.0          0.0             0.0          0.0
+ 0.000891707  0.0          0.0018449    …  0.0          0.000891969
+ 0.0          0.00409061   0.0             0.00409098   0.0
+ 0.0          0.000492615  0.0             0.000492701  0.0
+ 0.00173621   0.0          0.00643553      0.0          0.00173645
+ 0.0          0.00402964   0.0             0.00403004   0.0
+ 0.00144665   0.0          0.00365392   …  0.0          0.00144661
+ 0.0          0.00108758   0.0             0.00108741   0.0
+
+[:, :, 32, 1] =
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ ⋮                        ⋮              ⋱  ⋮                        ⋮    
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+
+[:, :, 1, 2] =
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ ⋮                        ⋮              ⋱  ⋮                        ⋮    
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+
+[:, :, 2, 2] =
+ 0.0          0.00108113   0.0          …  0.00108118   0.0
+ 0.00143932   0.0          0.00364792      0.0          0.00143946
+ 0.0          0.00402333   0.0             0.0040231    0.0
+ 0.00173343   0.0          0.00642764      0.0          0.00173345
+ 0.0          0.000491835  0.0             0.000491522  0.0
+ 0.0          0.00408298   0.0          …  0.00408316   0.0
+ 0.000884591  0.0          0.00183976      0.0          0.000884424
+ 0.0          0.0          0.0             0.0          0.0
+ 0.0          0.000257571  0.0             0.000257207  0.0
+ 0.0          0.0          0.000235441     0.0          0.0
+ ⋮                                      ⋱  ⋮            
+ 0.0          0.000257361  0.0             0.000257634  0.0
+ 0.0          0.0          0.0             0.0          0.0
+ 0.000884117  0.0          0.00183976   …  0.0          0.000884336
+ 0.0          0.00408284   0.0             0.0040831    0.0
+ 0.0          0.000491593  0.0             0.000491655  0.0
+ 0.00173341   0.0          0.0064273       0.0          0.0017334
+ 0.0          0.00402308   0.0             0.00402346   0.0
+ 0.00143952   0.0          0.0036478    …  0.0          0.00143935
+ 0.0          0.00108125   0.0             0.00108102   0.0
+
+[:, :, 3, 2] =
+ 0.0          0.00413756   0.0          …  0.00429703  0.0
+ 0.00055978   0.000163037  0.00134936      0.0         0.000343644
+ 0.000435142  0.0          0.00266872      0.0         0.0
+ 0.00105266   0.00158583   0.0             0.0         0.00292545
+ 0.0          0.0          0.00103595      0.00150035  0.0
+ 0.00434784   0.0          0.00167328   …  0.0         0.0049391
+ 0.0          0.00293884   0.0             0.0042343   0.0
+ 0.00153375   0.0          0.000475788     0.0         0.000365752
+ 0.000713229  0.00290633   0.0             0.00363774  0.00155138
+ 0.0          0.000236875  0.000866786     0.0         0.0
+ ⋮                                      ⋱  ⋮           
+ 0.000711795  0.00290961   0.0             0.00363686  0.00155182
+ 0.00153537   0.0          0.000474882     0.0         0.000365194
+ 0.0          0.00294071   0.0          …  0.00423312  0.0
+ 0.00434943   0.0          0.00167215      0.0         0.00493851
+ 0.0          0.0          0.00103716      0.00150115  0.0
+ 0.00105389   0.00158579   0.0             0.0         0.00292625
+ 0.000435177  0.0          0.00266753      0.0         0.0
+ 0.000559046  0.000163403  0.0013499    …  0.0         0.00034253
+ 0.0          0.00413761   0.0             0.00429766  0.0
+
+;;; … 
+
+[:, :, 30, 2] =
+ 0.0          0.00413756   0.0          …  0.00429703  0.0
+ 0.00055978   0.000163037  0.00134936      0.0         0.000343644
+ 0.000435142  0.0          0.00266872      0.0         0.0
+ 0.00105266   0.00158583   0.0             0.0         0.00292545
+ 0.0          0.0          0.00103595      0.00150035  0.0
+ 0.00434784   0.0          0.00167328   …  0.0         0.0049391
+ 0.0          0.00293884   0.0             0.0042343   0.0
+ 0.00153375   0.0          0.000475788     0.0         0.000365752
+ 0.000713229  0.00290633   0.0             0.00363774  0.00155138
+ 0.0          0.000236875  0.000866786     0.0         0.0
+ ⋮                                      ⋱  ⋮           
+ 0.000711795  0.00290961   0.0             0.00363686  0.00155182
+ 0.00153537   0.0          0.000474882     0.0         0.000365194
+ 0.0          0.00294071   0.0          …  0.00423312  0.0
+ 0.00434943   0.0          0.00167215      0.0         0.00493851
+ 0.0          0.0          0.00103716      0.00150115  0.0
+ 0.00105389   0.00158579   0.0             0.0         0.00292625
+ 0.000435177  0.0          0.00266753      0.0         0.0
+ 0.000559046  0.000163403  0.0013499    …  0.0         0.00034253
+ 0.0          0.00413761   0.0             0.00429766  0.0
+
+[:, :, 31, 2] =
+ 0.0          0.00108113   0.0          …  0.00108118   0.0
+ 0.00143932   0.0          0.00364792      0.0          0.00143946
+ 0.0          0.00402333   0.0             0.0040231    0.0
+ 0.00173343   0.0          0.00642764      0.0          0.00173345
+ 0.0          0.000491835  0.0             0.000491522  0.0
+ 0.0          0.00408298   0.0          …  0.00408316   0.0
+ 0.000884591  0.0          0.00183976      0.0          0.000884424
+ 0.0          0.0          0.0             0.0          0.0
+ 0.0          0.000257571  0.0             0.000257207  0.0
+ 0.0          0.0          0.000235441     0.0          0.0
+ ⋮                                      ⋱  ⋮            
+ 0.0          0.000257361  0.0             0.000257634  0.0
+ 0.0          0.0          0.0             0.0          0.0
+ 0.000884117  0.0          0.00183976   …  0.0          0.000884336
+ 0.0          0.00408284   0.0             0.0040831    0.0
+ 0.0          0.000491593  0.0             0.000491655  0.0
+ 0.00173341   0.0          0.0064273       0.0          0.0017334
+ 0.0          0.00402308   0.0             0.00402346   0.0
+ 0.00143952   0.0          0.0036478    …  0.0          0.00143935
+ 0.0          0.00108125   0.0             0.00108102   0.0
+
+[:, :, 32, 2] =
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ ⋮                        ⋮              ⋱  ⋮                        ⋮    
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+
+[:, :, 1, 3] =
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ ⋮                        ⋮              ⋱  ⋮                        ⋮    
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+
+[:, :, 2, 3] =
+ 0.0          0.00108551   0.0          …  0.0010856    0.0
+ 0.00144448   0.0          0.00365154      0.0          0.00144464
+ 0.0          0.00402722   0.0             0.004027     0.0
+ 0.00173426   0.0          0.00643425      0.0          0.00173432
+ 0.0          0.000491886  0.0             0.000491661  0.0
+ 0.0          0.00408585   0.0          …  0.00408576   0.0
+ 0.000885313  0.0          0.00184125      0.0          0.00088536
+ 0.0          0.0          0.0             0.0          0.0
+ 0.0          0.000259224  0.0             0.000258952  0.0
+ 0.0          0.0          0.000236195     0.0          0.0
+ ⋮                                      ⋱  ⋮            
+ 0.0          0.000259109  0.0             0.00025935   0.0
+ 0.0          0.0          0.0             0.0          0.0
+ 0.0008853    0.0          0.00184109   …  0.0          0.000885358
+ 0.0          0.00408558   0.0             0.00408596   0.0
+ 0.0          0.000491754  0.0             0.000491849  0.0
+ 0.00173406   0.0          0.0064337       0.0          0.00173412
+ 0.0          0.0040269    0.0             0.00402736   0.0
+ 0.00144459   0.0          0.00365133   …  0.0          0.00144452
+ 0.0          0.00108564   0.0             0.00108556   0.0
+
+[:, :, 3, 3] =
+ 0.0          0.00413755   0.0          …  0.00431534  0.0
+ 0.000556417  0.000150891  0.0013397       0.0         0.000367025
+ 0.00041914   0.0          0.00266233      0.0         0.0
+ 0.00104473   0.00156537   0.0             0.0         0.00296324
+ 0.0          0.0          0.00101521      0.00154222  0.0
+ 0.00433523   0.0          0.00165365   …  0.0         0.00498913
+ 0.0          0.00291635   0.0             0.00428742  0.0
+ 0.00150652   0.0          0.000435027     0.0         0.000411364
+ 0.000675463  0.00286652   0.0             0.00368527  0.00159191
+ 0.0          0.000190941  0.000821674     0.0         0.0
+ ⋮                                      ⋱  ⋮           
+ 0.000674141  0.00286959   0.0             0.0036843   0.00159263
+ 0.0015073    0.0          0.000434571     0.0         0.000410665
+ 0.0          0.00291936   0.0          …  0.00428639  0.0
+ 0.00433722   0.0          0.00165297      0.0         0.00498918
+ 0.0          0.0          0.00101637      0.00154262  0.0
+ 0.00104619   0.00156596   0.0             0.0         0.00296421
+ 0.000419714  0.0          0.00266093      0.0         0.0
+ 0.000556297  0.000150179  0.00134035   …  0.0         0.000367028
+ 0.0          0.00413768   0.0             0.00431614  0.0
+
+;;; … 
+
+[:, :, 30, 3] =
+ 0.0          0.00413755   0.0          …  0.00431534  0.0
+ 0.000556417  0.000150891  0.0013397       0.0         0.000367025
+ 0.00041914   0.0          0.00266233      0.0         0.0
+ 0.00104473   0.00156537   0.0             0.0         0.00296324
+ 0.0          0.0          0.00101521      0.00154222  0.0
+ 0.00433523   0.0          0.00165365   …  0.0         0.00498913
+ 0.0          0.00291635   0.0             0.00428742  0.0
+ 0.00150652   0.0          0.000435027     0.0         0.000411364
+ 0.000675463  0.00286652   0.0             0.00368527  0.00159191
+ 0.0          0.000190941  0.000821674     0.0         0.0
+ ⋮                                      ⋱  ⋮           
+ 0.000674141  0.00286959   0.0             0.0036843   0.00159263
+ 0.0015073    0.0          0.000434571     0.0         0.000410665
+ 0.0          0.00291936   0.0          …  0.00428639  0.0
+ 0.00433722   0.0          0.00165297      0.0         0.00498918
+ 0.0          0.0          0.00101637      0.00154262  0.0
+ 0.00104619   0.00156596   0.0             0.0         0.00296421
+ 0.000419714  0.0          0.00266093      0.0         0.0
+ 0.000556297  0.000150179  0.00134035   …  0.0         0.000367028
+ 0.0          0.00413768   0.0             0.00431614  0.0
+
+[:, :, 31, 3] =
+ 0.0          0.00108551   0.0          …  0.0010856    0.0
+ 0.00144448   0.0          0.00365154      0.0          0.00144464
+ 0.0          0.00402722   0.0             0.004027     0.0
+ 0.00173426   0.0          0.00643425      0.0          0.00173432
+ 0.0          0.000491886  0.0             0.000491661  0.0
+ 0.0          0.00408585   0.0          …  0.00408576   0.0
+ 0.000885313  0.0          0.00184125      0.0          0.00088536
+ 0.0          0.0          0.0             0.0          0.0
+ 0.0          0.000259224  0.0             0.000258952  0.0
+ 0.0          0.0          0.000236195     0.0          0.0
+ ⋮                                      ⋱  ⋮            
+ 0.0          0.000259109  0.0             0.00025935   0.0
+ 0.0          0.0          0.0             0.0          0.0
+ 0.0008853    0.0          0.00184109   …  0.0          0.000885358
+ 0.0          0.00408558   0.0             0.00408596   0.0
+ 0.0          0.000491754  0.0             0.000491849  0.0
+ 0.00173406   0.0          0.0064337       0.0          0.00173412
+ 0.0          0.0040269    0.0             0.00402736   0.0
+ 0.00144459   0.0          0.00365133   …  0.0          0.00144452
+ 0.0          0.00108564   0.0             0.00108556   0.0
+
+[:, :, 32, 3] =
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ ⋮                        ⋮              ⋱  ⋮                        ⋮    
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+
+[:, :, 1, 4] =
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ ⋮                        ⋮              ⋱  ⋮                        ⋮    
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+
+[:, :, 2, 4] =
+ 0.0          0.00109206   0.0          …  0.00109218   0.0
+ 0.00145182   0.0          0.00365632      0.0          0.00145207
+ 0.0          0.00403235   0.0             0.00403221   0.0
+ 0.00173689   0.0          0.00644087      0.0          0.00173699
+ 0.0          0.00049349   0.0             0.000493384  0.0
+ 0.0          0.00409387   0.0          …  0.00409418   0.0
+ 0.000895628  0.0          0.0018475       0.0          0.000895824
+ 0.0          0.0          0.0             0.0          0.0
+ 0.0          0.000271655  0.0             0.000271853  0.0
+ 0.0          0.0          0.000241592     0.0          0.0
+ ⋮                                      ⋱  ⋮            
+ 0.0          0.000271569  0.0             0.000272292  0.0
+ 0.0          0.0          0.0             0.0          0.0
+ 0.000895236  0.0          0.00184746   …  0.0          0.000895777
+ 0.0          0.00409368   0.0             0.00409427   0.0
+ 0.0          0.000493172  0.0             0.000493586  0.0
+ 0.00173672   0.0          0.00644023      0.0          0.00173709
+ 0.0          0.00403202   0.0             0.00403265   0.0
+ 0.00145195   0.0          0.00365612   …  0.0          0.00145205
+ 0.0          0.00109206   0.0             0.00109218   0.0
+
+[:, :, 3, 4] =
+ 0.0          0.00415374   0.0          …  0.00434742  0.0
+ 0.000569184  0.00014752   0.00134436      0.0         0.000401292
+ 0.000413812  0.0          0.00267331      0.0         0.0
+ 0.00104644   0.00155503   0.0             0.0         0.00300083
+ 0.0          0.0          0.00100486      0.00157902  0.0
+ 0.00433556   0.0          0.00164379   …  0.0         0.00502753
+ 0.0          0.00290551   0.0             0.00431442  0.0
+ 0.0014849    0.0          0.000407596     0.0         0.000427327
+ 0.000649948  0.00284249   0.0             0.00370223  0.00160059
+ 0.0          0.000168107  0.000800978     0.0         0.0
+ ⋮                                      ⋱  ⋮           
+ 0.000643595  0.00284054   0.0             0.00369553  0.00159772
+ 0.00148064   0.0          0.000401269     0.0         0.000421874
+ 0.0          0.00290111   0.0          …  0.00430787  0.0
+ 0.0043319    0.0          0.00163649      0.0         0.00502255
+ 0.0          0.0          0.000998672     0.00157352  0.0
+ 0.00104336   0.00154796   0.0             0.0         0.00299605
+ 0.000408946  0.0          0.00266537      0.0         0.0
+ 0.000563457  0.000142594  0.00133843   …  0.0         0.000396411
+ 0.0          0.00414865   0.0             0.00434335  0.0
+
+;;; … 
+
+[:, :, 30, 4] =
+ 0.0          0.00415374   0.0          …  0.00434742  0.0
+ 0.000569184  0.00014752   0.00134436      0.0         0.000401292
+ 0.000413812  0.0          0.00267331      0.0         0.0
+ 0.00104644   0.00155503   0.0             0.0         0.00300083
+ 0.0          0.0          0.00100486      0.00157902  0.0
+ 0.00433556   0.0          0.00164379   …  0.0         0.00502753
+ 0.0          0.00290551   0.0             0.00431442  0.0
+ 0.0014849    0.0          0.000407596     0.0         0.000427327
+ 0.000649948  0.00284249   0.0             0.00370223  0.00160059
+ 0.0          0.000168107  0.000800978     0.0         0.0
+ ⋮                                      ⋱  ⋮           
+ 0.000643595  0.00284054   0.0             0.00369553  0.00159772
+ 0.00148064   0.0          0.000401269     0.0         0.000421874
+ 0.0          0.00290111   0.0          …  0.00430787  0.0
+ 0.0043319    0.0          0.00163649      0.0         0.00502255
+ 0.0          0.0          0.000998672     0.00157352  0.0
+ 0.00104336   0.00154796   0.0             0.0         0.00299605
+ 0.000408946  0.0          0.00266537      0.0         0.0
+ 0.000563457  0.000142594  0.00133843   …  0.0         0.000396411
+ 0.0          0.00414865   0.0             0.00434335  0.0
+
+[:, :, 31, 4] =
+ 0.0          0.00109206   0.0          …  0.00109218   0.0
+ 0.00145182   0.0          0.00365632      0.0          0.00145207
+ 0.0          0.00403235   0.0             0.00403221   0.0
+ 0.00173689   0.0          0.00644087      0.0          0.00173699
+ 0.0          0.00049349   0.0             0.000493384  0.0
+ 0.0          0.00409387   0.0          …  0.00409418   0.0
+ 0.000895628  0.0          0.0018475       0.0          0.000895824
+ 0.0          0.0          0.0             0.0          0.0
+ 0.0          0.000271655  0.0             0.000271853  0.0
+ 0.0          0.0          0.000241592     0.0          0.0
+ ⋮                                      ⋱  ⋮            
+ 0.0          0.000271569  0.0             0.000272292  0.0
+ 0.0          0.0          0.0             0.0          0.0
+ 0.000895236  0.0          0.00184746   …  0.0          0.000895777
+ 0.0          0.00409368   0.0             0.00409427   0.0
+ 0.0          0.000493172  0.0             0.000493586  0.0
+ 0.00173672   0.0          0.00644023      0.0          0.00173709
+ 0.0          0.00403202   0.0             0.00403265   0.0
+ 0.00145195   0.0          0.00365612   …  0.0          0.00145205
+ 0.0          0.00109206   0.0             0.00109218   0.0
+
+[:, :, 32, 4] =
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ ⋮                        ⋮              ⋱  ⋮                        ⋮    
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+
+[:, :, 1, 5] =
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ ⋮                        ⋮              ⋱  ⋮                        ⋮    
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+
+[:, :, 2, 5] =
+ 0.0          0.00110127   0.0          …  0.00110118   0.0
+ 0.00146241   0.0          0.00366311      0.0          0.00146253
+ 0.0          0.00403965   0.0             0.00403939   0.0
+ 0.00174081   0.0          0.00644978      0.0          0.00174087
+ 0.0          0.000495598  0.0             0.000495247  0.0
+ 0.0          0.0041069    0.0          …  0.00410699   0.0
+ 0.00091272   0.0          0.00185836      0.0          0.000912686
+ 0.0          0.0          0.0             0.0          0.0
+ 0.0          0.00029286   0.0             0.000292364  0.0
+ 0.0          0.0          0.000250837     0.0          0.0
+ ⋮                                      ⋱  ⋮            
+ 0.0          0.000292487  0.0             0.000292731  0.0
+ 0.0          0.0          0.0             0.0          0.0
+ 0.000912493  0.0          0.0018583    …  0.0          0.000912663
+ 0.0          0.00410678   0.0             0.00410706   0.0
+ 0.0          0.000495347  0.0             0.000495286  0.0
+ 0.00174056   0.0          0.0064492       0.0          0.0017406
+ 0.0          0.00403932   0.0             0.00403953   0.0
+ 0.00146256   0.0          0.00366286   …  0.0          0.00146236
+ 0.0          0.00110121   0.0             0.00110113   0.0
+
+[:, :, 3, 5] =
+ 0.0          0.00417467   0.0          …  0.00438482  0.0
+ 0.000584404  0.00014135   0.00134587      0.0         0.000438591
+ 0.000404072  0.0          0.00268687      0.0         0.0
+ 0.00105044   0.00153608   0.0             0.0         0.00303587
+ 0.0          0.0          0.000989228     0.00160849  0.0
+ 0.00433787   0.0          0.00162966   …  0.0         0.00505978
+ 0.0          0.00289022   0.0             0.00432394  0.0
+ 0.00145978   0.0          0.000375943     0.0         0.000420132
+ 0.000621244  0.00282006   0.0             0.00369292  0.00158534
+ 0.0          0.000149175  0.000788242     0.0         0.0
+ ⋮                                      ⋱  ⋮           
+ 0.000620201  0.00282198   0.0             0.00369233  0.00158577
+ 0.00145998   0.0          0.000375364     0.0         0.000419583
+ 0.0          0.00289271   0.0          …  0.00432175  0.0
+ 0.00433987   0.0          0.00162914      0.0         0.0050596
+ 0.0          0.0          0.000989999     0.00160895  0.0
+ 0.00105154   0.00153561   0.0             0.0         0.00303757
+ 0.000404085  0.0          0.00268515      0.0         0.0
+ 0.000583798  0.000141076  0.00134607   …  0.0         0.000438326
+ 0.0          0.00417409   0.0             0.00438518  0.0
+
+;;; … 
+
+[:, :, 30, 5] =
+ 0.0          0.00417467   0.0          …  0.00438482  0.0
+ 0.000584404  0.00014135   0.00134587      0.0         0.000438591
+ 0.000404072  0.0          0.00268687      0.0         0.0
+ 0.00105044   0.00153608   0.0             0.0         0.00303587
+ 0.0          0.0          0.000989228     0.00160849  0.0
+ 0.00433787   0.0          0.00162966   …  0.0         0.00505978
+ 0.0          0.00289022   0.0             0.00432394  0.0
+ 0.00145978   0.0          0.000375943     0.0         0.000420132
+ 0.000621244  0.00282006   0.0             0.00369292  0.00158534
+ 0.0          0.000149175  0.000788242     0.0         0.0
+ ⋮                                      ⋱  ⋮           
+ 0.000620201  0.00282198   0.0             0.00369233  0.00158577
+ 0.00145998   0.0          0.000375364     0.0         0.000419583
+ 0.0          0.00289271   0.0          …  0.00432175  0.0
+ 0.00433987   0.0          0.00162914      0.0         0.0050596
+ 0.0          0.0          0.000989999     0.00160895  0.0
+ 0.00105154   0.00153561   0.0             0.0         0.00303757
+ 0.000404085  0.0          0.00268515      0.0         0.0
+ 0.000583798  0.000141076  0.00134607   …  0.0         0.000438326
+ 0.0          0.00417409   0.0             0.00438518  0.0
+
+[:, :, 31, 5] =
+ 0.0          0.00110127   0.0          …  0.00110118   0.0
+ 0.00146241   0.0          0.00366311      0.0          0.00146253
+ 0.0          0.00403965   0.0             0.00403939   0.0
+ 0.00174081   0.0          0.00644978      0.0          0.00174087
+ 0.0          0.000495598  0.0             0.000495247  0.0
+ 0.0          0.0041069    0.0          …  0.00410699   0.0
+ 0.00091272   0.0          0.00185836      0.0          0.000912686
+ 0.0          0.0          0.0             0.0          0.0
+ 0.0          0.00029286   0.0             0.000292364  0.0
+ 0.0          0.0          0.000250837     0.0          0.0
+ ⋮                                      ⋱  ⋮            
+ 0.0          0.000292487  0.0             0.000292731  0.0
+ 0.0          0.0          0.0             0.0          0.0
+ 0.000912493  0.0          0.0018583    …  0.0          0.000912663
+ 0.0          0.00410678   0.0             0.00410706   0.0
+ 0.0          0.000495347  0.0             0.000495286  0.0
+ 0.00174056   0.0          0.0064492       0.0          0.0017406
+ 0.0          0.00403932   0.0             0.00403953   0.0
+ 0.00146256   0.0          0.00366286   …  0.0          0.00146236
+ 0.0          0.00110121   0.0             0.00110113   0.0
+
+[:, :, 32, 5] =
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ ⋮                        ⋮              ⋱  ⋮                        ⋮    
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0  …  0.0  0.0  0.0  0.0  0.0  0.0  0.0
+ 0.0  0.0  0.0  0.0  0.0  0.0  0.0  0.0     0.0  0.0  0.0  0.0  0.0  0.0  0.0</code></pre><p>The figure shows all five frames at slice <code>z = 12</code>, one row per frame: the phantom, the sinogram and the reconstruction with the threaded solver step.</p><pre><code class="language-julia hljs">fig = Figure()
+for i = 1:5
+  plot_image(fig[i,1], images[:, :, 12, i])
+  plot_image(fig[i,2], sinograms[:, 12, :, i])
+  plot_image(fig[i,3], imag_iter[:, :, 12, i])
+end
+resize_to_layout!(fig)
+fig</code></pre><img src="4ab85f81.png" alt="Example block output" width="686" height="854"/><hr/><p><em>This page was generated using <a href="https://github.com/fredrikekre/Literate.jl">Literate.jl</a>.</em></p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../observing/">« Observing and Linking Properties</a><a class="docs-footer-nextpage" href="../sweeps/">Parameter Sweeps »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Friday 18 December 2026 14:56">Friday 18 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
