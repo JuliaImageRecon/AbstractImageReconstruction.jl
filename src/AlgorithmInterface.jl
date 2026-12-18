@@ -63,9 +63,9 @@ export AlgorithmInternals
     AlgorithmInternals()
 
 Internal state of an algorithm that is not one of its properties: the queue in which calls of [`reconstruct`](@ref) and
-`lock` wait for their turn. `@reconstruction` adds a field `_internals::AlgorithmInternals` to an algorithm. An
-algorithm defined without the macro holds an `AlgorithmInternals` and implements
-[`internals`](@ref AbstractImageReconstruction.internals).
+`lock` wait for their turn, and the stores of cached results (see [`@cached`](@ref)). `@reconstruction` adds a field
+`_internals::AlgorithmInternals` to an algorithm. An algorithm defined without the macro holds an `AlgorithmInternals`
+and implements [`internals`](@ref AbstractImageReconstruction.internals).
 """
 mutable struct AlgorithmInternals
   const condition::Threads.Condition
@@ -75,7 +75,11 @@ mutable struct AlgorithmInternals
   serving::Int
   # Tickets of calls that stopped waiting before their turn
   const abandoned::Set{Int}
-  AlgorithmInternals() = new(Threads.Condition(), 0, 0, Set{Int}())
+  # Store of the `:algorithm` caches, a `CacheStore`; `build` gives a nested algorithm the store of the outer one
+  caches::Any
+  # Store of the `:plan` caches set by `build`, a `CacheStore` or `nothing`
+  plancaches::Any
+  AlgorithmInternals() = new(Threads.Condition(), 0, 0, Set{Int}(), CacheStore(:algorithm), nothing)
 end
 Base.show(io::IO, ::AlgorithmInternals) = print(io, "AlgorithmInternals()")
 
@@ -101,8 +105,10 @@ perform(algo::AbstractImageReconstructionAlgorithm, inputs...) =
 """
     prepare(algo::AbstractImageReconstructionAlgorithm)
 
-Compute results of `algo` in advance. Called by [`build`](@ref) after the algorithm is constructed, in a turn of the
-algorithm. The default does nothing.
+Compute results of `algo` in advance, usually with cached steps and calls (see [`@cached`](@ref)). Called by
+[`build`](@ref) after the algorithm is constructed, in a turn of the algorithm. Algorithms nested in it (fields of it or
+of its parameters) share its caches and are prepared before it, innermost first, in the same turn. The default does
+nothing.
 """
 prepare(algo::AbstractImageReconstructionAlgorithm) = nothing
 
@@ -155,7 +161,7 @@ function runturn(f, algo::AbstractImageReconstructionAlgorithm, caller::Symbol)
   state = internals(algo)
   taketurn!(state)
   try
-    return with(f, RUNNING => (RUNNING[]..., algo))
+    return with(f, RUNNING => (RUNNING[]..., algo), cachescope(algo))
   finally
     passturn!(state)
   end

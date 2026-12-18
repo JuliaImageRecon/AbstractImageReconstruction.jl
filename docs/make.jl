@@ -42,6 +42,7 @@ makedocs(
             "Observables" => "generated/howto/observables.md",
             "Multi-Threading" => "generated/howto/multi_threading.md",
             "Parameter Sweeps" => "generated/howto/sweeps.md",
+            "Caching Results" => "generated/howto/caching.md",
             "Plan Storage and Usability" => "generated/howto/storage.md",
         ],
         "API Reference" => "API/api.md",

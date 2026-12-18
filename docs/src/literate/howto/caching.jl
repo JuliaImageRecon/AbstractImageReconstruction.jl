@@ -1,0 +1,177 @@
+include("../../literate/example/example_include_all.jl") #hide
+
+# # Caching Results
+
+# Algorithms have no state: every field is a step or a setting. Results that are expensive to compute from the
+# settings, such as the projector of the iterative Radon reconstruction or a system matrix loaded from a file, are
+# cached instead. The `@cached` macro declares a cache for a step or for a single call. A sweep over a solver
+# parameter then reuses the operator.
+
+# ## Caching a call
+
+# The iterative algorithm of the example computes its operator in every reconstruction. We write a variant that
+# caches this call. `@cached` takes a scope, options and the call:
+@reconstruction struct CachedRadonAlgorithm{P <: AbstractRadonPreprocessingParameters,
+                                             R <: AbstractIterativeRadonReconstructionParameters} <:
+                      AbstractIterativeRadonAlgorithm
+  pre::P
+  reco::R
+end
+
+function AbstractImageReconstruction.perform(algo::CachedRadonAlgorithm, data::AbstractArray{T, 4}) where {T}
+  sinograms = algo.pre(CachedRadonAlgorithm, data)
+  op = @cached :plan maxsize=2 radonoperator(algo.reco.shape, algo.reco.angles, size(sinograms, 1))
+  return algo.reco(CachedRadonAlgorithm, op, sinograms)
+end
+
+# The result is cached for each combination of the function and its arguments, here the shape, the angles and the
+# number of detector cells. A change of one of them computes a new operator. `maxsize = 2` keeps the two most
+# recently used operators; the default is one. The cache is named after the function, `radonoperator`.
+
+# The scope `:plan` keeps the results in the plan: all algorithms built from the plan and from its copies share them.
+# The scope `:algorithm` keeps them in the algorithm, shared by its runs only.
+
+# ## Sweeping a solver parameter
+
+# We sweep over the number of iterations. Each `build` creates a new algorithm, but all of them use the operator
+# cached in the plan:
+pre = RecoPlan(RadonPreprocessingParameters; frames = collect(1:1))
+reco = RecoPlan(IterativeRadonReconstructionParameters; eltype = eltype(sinograms), angles = angles,
+  shape = size(images)[1:3], iterations = 1, reg = [L2Regularization(0.001)], solver = CGNR)
+plan = RecoPlan(CachedRadonAlgorithm; pre, reco)
+
+for iterations in [1, 2, 5]
+  plan.reco.iterations = iterations
+  algo = build(plan)
+  reconstruct(algo, sinograms)
+end
+
+# `cacheinfo` lists the caches of a plan or of an algorithm with their hits, misses, number of results, maximum size
+# and memory use. The operator was computed once and found twice:
+cacheinfo(plan)
+
+# Sweeps with `PlanSweep` work the same way, since copies of a plan share its caches:
+for sweepplan in @plan_sweep(plan.reco.iterations = [3, 4])
+  reconstruct(build(sweepplan), sinograms)
+end
+first(filter(c -> c.name === :radonoperator, cacheinfo(plan))).hits
+
+# ## Caching a step
+
+# A step, a method of a callable parameter, is cached by putting `@cached` in front of its definition. Here a step
+# computes the operator from its own settings:
+@parameter struct RadonOperatorParameters <: AbstractRadonParameters
+  shape::NTuple{3, Int}
+  angles::Vector{Float64}
+end
+
+@cached :plan function (params::RadonOperatorParameters)(::Type{<:AbstractRadonAlgorithm}, nu::Int)
+  return radonoperator(params.shape, params.angles, nu)
+end
+
+# The result is cached for each combination of the parameters, the algorithm type and the inputs. The cache is named
+# after the parameter type, `RadonOperatorParameters`. Long and short method definitions, `where` clauses, default
+# arguments, keyword arguments and `return` are supported.
+
+# Results are only cached within a run of an algorithm: in `reconstruct`, in `lock(f, algo)` and in `prepare` during
+# `build`. Outside of a run the step computes its result each time:
+opparams = RadonOperatorParameters(shape = size(images)[1:3], angles = angles)
+opparams(CachedRadonAlgorithm, 48) === opparams(CachedRadonAlgorithm, 48)
+
+# Within a run, the second call finds the result of the first:
+algo = build(plan)
+op1 = lock(() -> opparams(CachedRadonAlgorithm, 48), algo)
+op2 = lock(() -> opparams(CachedRadonAlgorithm, 48), algo)
+op1 === op2
+
+# The scope `:plan` requires a step that takes the algorithm type. A step that takes the algorithm instance can only
+# use the scope `:algorithm`.
+
+# ## Keying arrays
+
+# Small arrays, such as the angles, enter a key with a digest of their elements. A large array (more than 1 MiB)
+# without an origin, a `key` option, a `cachekey` method, `byidentity` or `bycontents` is an error. An array that a
+# cache computed enters the key of a later cached step or call with the key of the result it came from, its origin.
+# As an example, we store the sinograms in a file and load them with a cached call:
+struct SinogramFile
+  path::String
+  size::NTuple{4, Int}
+end
+
+function loadsinograms(file::SinogramFile)
+  data = Array{Float32}(undef, file.size)
+  return read!(file.path, data)
+end
+
+file = SinogramFile(joinpath(mktempdir(), "sinograms.bin"), size(sinograms))
+write(file.path, sinograms)
+nothing #hide
+
+# The file enters the key by `cachekey`, which packages define for their types. Here, the path and the time of the
+# last change identify the contents:
+AbstractImageReconstruction.cachekey(file::SinogramFile) = (file.path, mtime(file.path))
+
+# The algorithm loads the data and passes them to a cached preprocessing call:
+@reconstruction struct FileRadonAlgorithm{P <: AbstractRadonPreprocessingParameters} <: AbstractRadonAlgorithm
+  pre::P
+end
+
+function AbstractImageReconstruction.perform(algo::FileRadonAlgorithm, file::SinogramFile)
+  data = @cached :plan loadsinograms(file)
+  return @cached :plan name=:preprocessing algo.pre(FileRadonAlgorithm, data)
+end
+
+fileplan = RecoPlan(FileRadonAlgorithm; pre = RecoPlan(RadonPreprocessingParameters; numAverages = 5))
+filealgo = build(fileplan)
+averaged = reconstruct(filealgo, file)
+reconstruct(filealgo, file) === averaged
+
+# The name option names the cache `preprocessing`; without it, the call would name it `pre`. The data have more than
+# 1 MiB, yet the preprocessing finds its result without reading them: they enter its key by their origin. A copy of
+# the data has no origin, and as a large array without a key it is an error:
+try
+  lock(filealgo) do
+    data = @cached :plan loadsinograms(file)
+    @cached :plan sum(copy(data))
+  end
+catch e
+  e
+end
+
+# There are several ways to key such an array:
+# - The `key` option replaces the default key by an expression of the arguments.
+# - `byidentity(x)` keys `x` by its identity. This promises that `x` is not changed in place.
+# - `bycontents(x)` keys `x` by a digest of all its elements, whatever its size.
+#
+# In a call, an argument can be wrapped directly; the function receives the array itself:
+lock(() -> (@cached :algorithm sum(bycontents(sinograms))), filealgo)
+#-
+lock(() -> (@cached :algorithm maximum(byidentity(sinograms))), filealgo)
+
+# The option `key` lists what identifies the result, here only the size of the array:
+lock(() -> (@cached :algorithm key = (size(sinograms),) length(sinograms)), filealgo)
+
+# For a step, `@cached :plan key = (params, nu) function (params::P)(::Type{<:A}, nu, S)` ignores the argument `S`.
+
+# A modality selects the `cachekey` methods that apply: a package defines a subtype of `AbstractModality`, returns
+# it from `AbstractImageReconstruction.modality` for its algorithm types, and defines
+# `AbstractImageReconstruction.cachekey(::MyModality, x)`.
+
+# ## Sizing and emptying caches
+
+# `cachesize!` overrides the `maxsize` of a cache for a plan or an algorithm; a size of zero turns the cache off:
+cachesize!(plan, :radonoperator, 4)
+first(filter(c -> c.name === :radonoperator, cacheinfo(plan))).maxsize
+
+# `empty!` drops the results of one cache, `emptycaches!` those of all caches:
+empty!(plan, :radonoperator)
+emptycaches!(fileplan)
+cacheinfo(fileplan)
+
+# A cached step contains a version of its method in its key: after a redefinition, for example with Revise, it
+# computes its result again. A cached call keys the function, not its methods: after a function used in a cached
+# call is redefined, `emptycaches!` drops the results computed before. Likewise after a file read in a cached step
+# changes in a way that its `cachekey` does not show.
+
+# Each computed result logs a debug message with the name and the scope of its cache, shown for example with
+# `ENV["JULIA_DEBUG"] = AbstractImageReconstruction`.

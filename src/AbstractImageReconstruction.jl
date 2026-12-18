@@ -6,6 +6,7 @@ using AbstractTrees
 using StructUtils
 using ScopedValues
 using Compat
+using SHA
 
 import AbstractTrees: parent, children
 import Base: fieldtypes, fieldtype, ismissing, propertynames
@@ -14,6 +15,7 @@ import Base: getindex, setindex!
 include("AlgorithmInterface.jl")
 include("StructTransforms.jl")
 include("RecoPlans/RecoPlans.jl")
+include("Caching/Caching.jl")
 
 @compat public perform, prepare, internals, algorithmtype
 

@@ -33,6 +33,21 @@ AbstractImageReconstruction.internals
 AbstractImageReconstruction.@reconstruction_internals
 ```
 
+## Caching
+
+```@docs
+AbstractImageReconstruction.@cached
+AbstractImageReconstruction.byidentity
+AbstractImageReconstruction.bycontents
+AbstractImageReconstruction.cachekey
+AbstractImageReconstruction.AbstractModality
+AbstractImageReconstruction.modality
+AbstractImageReconstruction.cachesize!
+Base.empty!(::Union{RecoPlan, AbstractImageReconstructionAlgorithm}, ::Symbol)
+AbstractImageReconstruction.emptycaches!
+AbstractImageReconstruction.cacheinfo
+```
+
 ## RecoPlan
 
 ```@docs
