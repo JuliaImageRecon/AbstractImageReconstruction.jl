@@ -14,6 +14,7 @@ import Base: getindex, setindex!
 
 include("AlgorithmInterface.jl")
 include("StructTransforms.jl")
+include("Modalities.jl")
 include("RecoPlans/RecoPlans.jl")
 include("Caching/Caching.jl")
 

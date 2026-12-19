@@ -1,0 +1,13 @@
+modality = "Radon"
+format = 1
+syntax = 1
+
+[plan]
+_type = "OurRadonReco.DirectRadonAlgorithm"
+
+[plan.pre]
+_type = "OurRadonReco.RadonPreprocessingParameters"
+
+[plan.reco]
+_type = "OurRadonReco.RadonFilteredBackprojectionParameters"
+window = "hann"

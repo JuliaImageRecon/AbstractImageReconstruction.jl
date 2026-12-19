@@ -40,8 +40,6 @@ AbstractImageReconstruction.@cached
 AbstractImageReconstruction.byidentity
 AbstractImageReconstruction.bycontents
 AbstractImageReconstruction.cachekey
-AbstractImageReconstruction.AbstractModality
-AbstractImageReconstruction.modality
 AbstractImageReconstruction.cachesize!
 Base.empty!(::Union{RecoPlan, AbstractImageReconstructionAlgorithm}, ::Symbol)
 AbstractImageReconstruction.emptycaches!
@@ -86,17 +84,45 @@ AbstractImageReconstruction.link!
 AbstractImageReconstruction.unlink!
 ```
 
-### Serialization and tree
+### Tree
 
 ```@docs
-AbstractImageReconstruction.RecoPlanStyle
-AbstractImageReconstruction.CustomPlanStyle
-AbstractImageReconstruction.savePlan
-AbstractImageReconstruction.loadPlan
 AbstractImageReconstruction.parent(::RecoPlan)
 AbstractImageReconstruction.parent!(::RecoPlan, ::AbstractRecoPlan)
 AbstractImageReconstruction.parentproperty
 AbstractImageReconstruction.parentproperties
+```
+
+## Modalities and registries
+
+```@docs
+AbstractImageReconstruction.AbstractModality
+AbstractImageReconstruction.modality
+AbstractImageReconstruction.PlanRegistry
+AbstractImageReconstruction.registry
+AbstractImageReconstruction.addplans!
+AbstractImageReconstruction.addmodule!
+AbstractImageReconstruction.plannames
+AbstractImageReconstruction.modalityname
+AbstractImageReconstruction.options
+AbstractImageReconstruction.testplans
+```
+
+`RecoPlan(m, name)` and `reconstruct(m, name, data)` are documented with [`RecoPlan`](@ref) and
+[`reconstruct`](@ref), `emptycaches!(m)` with [`emptycaches!`](@ref).
+
+## Plan files
+
+```@docs
+AbstractImageReconstruction.savePlan
+AbstractImageReconstruction.loadPlan
+AbstractImageReconstruction.AbstractPlanStyle
+AbstractImageReconstruction.StructUtils.lower(::AbstractImageReconstruction.AbstractPlanStyle, ::Any)
+AbstractImageReconstruction.StructUtils.lift(::AbstractImageReconstruction.AbstractPlanStyle, ::Type{T}, ::Any) where {T}
+AbstractImageReconstruction.formatversion
+AbstractImageReconstruction.migrate
+AbstractImageReconstruction.renametype!
+AbstractImageReconstruction.renameproperty!
 ```
 
 ## Miscellaneous

@@ -1,25 +1,3 @@
-"""
-    AbstractModality
-
-Abstract type of imaging modalities. A package defines a subtype and returns an instance of it from
-[`modality`](@ref AbstractImageReconstruction.modality) for its algorithms. The modality selects the methods of
-[`cachekey`](@ref AbstractImageReconstruction.cachekey) that apply in a run.
-"""
-abstract type AbstractModality end
-
-"""
-    modality(::Type{<:AbstractImageReconstructionAlgorithm})
-
-Return the modality of an algorithm type, an [`AbstractModality`](@ref) or `nothing` (the default). Packages define it
-on their abstract algorithm type:
-
-```julia
-struct MyModality <: AbstractModality end
-AbstractImageReconstruction.modality(::Type{<:AbstractMyAlgorithm}) = MyModality()
-```
-"""
-modality(::Type{<:AbstractImageReconstructionAlgorithm}) = nothing
-
 struct NoCacheKey end
 
 """

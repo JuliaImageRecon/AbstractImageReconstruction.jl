@@ -1,4 +1,4 @@
-include("../../literate/example/1_interface.jl") #hide
+isdefined(@__MODULE__, :Radon) || include("../../literate/example/1_interface.jl") #hide
 export AbstractDirectRadonReconstructionParameters, RadonFilteredBackprojectionParameters, RadonBackprojectionParameters, DirectRadonAlgorithm #hide
 
 # # Direct Reconstruction

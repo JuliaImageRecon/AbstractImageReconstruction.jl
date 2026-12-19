@@ -1,0 +1,15 @@
+modality = "Radon"
+format = 1
+syntax = 1
+
+[plan]
+_type = "OurRadonReco.IterativeRadonAlgorithm"
+
+[plan.pre]
+_type = "OurRadonReco.RadonPreprocessingParameters"
+
+[plan.reco]
+_type = "OurRadonReco.IterativeRadonReconstructionParameters"
+solver = "RegularizedLeastSquares.CGNR"
+iterations = 20
+reg = [{ _type = "RegularizedLeastSquares.L2Regularization{Float64}", "λ" = 0.001 }, { _type = "RegularizedLeastSquares.PositiveRegularization" }]

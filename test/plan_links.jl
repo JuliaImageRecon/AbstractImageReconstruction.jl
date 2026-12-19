@@ -357,20 +357,4 @@
     other.first = copy(two.first)
     @test AbstractTrees.parent(other.first) === other
   end
-
-  @testset "savePlan of a plan with links" begin
-    plan = linked_plan()
-    err = caught(() -> savePlan(IOBuffer(), plan))
-    @test err isa ArgumentError
-    @test occursin("scale", sprint(showerror, err))
-    # Also a link in a subplan
-    two = pt_twostep()
-    link!(pt_count, two.first.solver, :iterations, two.first.pre, :frames)
-    err = caught(() -> savePlan(IOBuffer(), two))
-    @test err isa ArgumentError
-    @test occursin("iterations", sprint(showerror, err))
-    # Without links saving works
-    unlink!(two.first.solver, :iterations)
-    @test isnothing(caught(() -> savePlan(IOBuffer(), two)))
-  end
 end

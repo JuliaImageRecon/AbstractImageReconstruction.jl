@@ -110,11 +110,14 @@ end
   include("caching.jl")
   include("reco_plan.jl")
   include("struct_transforms.jl")
-  include("serialization.jl")
   include("reco_plan_sweeps.jl")
   include("plan_testtypes.jl")
   include("plan_states.jl")
   include("plan_links.jl")
   include("plan_paths.jl")
   include("plan_keywords.jl")
+  # Each in a testset of its own, so that an error while loading one does not skip the others
+  @testset "m4_testtypes.jl" begin include("m4_testtypes.jl") end
+  @testset "plan_files.jl" begin include("plan_files.jl") end
+  @testset "modalities.jl" begin include("modalities.jl") end
 end

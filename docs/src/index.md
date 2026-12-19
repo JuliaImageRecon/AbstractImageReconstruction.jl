@@ -46,12 +46,12 @@ raw = ... # Setup raw data
 image = reconstruct(algo, raw)
 ```
 
-An algorithm can be transformed into a `RecoPlan`. These are mutable and transparent wrappers around the nested types of the algorithm and its parameters, which can be saved and restored to and from TOML files.
+An algorithm can be transformed into a `RecoPlan`. These are mutable and transparent wrappers around the nested types of the algorithm and its parameters, which can be saved and restored to and from TOML files of the algorithm's modality.
 
 ```julia
 plan = toPlan(algo)
 savePlan("example.toml", plan)
-plan = loadPlan("example.toml", [MPIReco, RegularizedLeastSquares, MPIFiles])
+plan = loadPlan("example.toml", MPI())
 
 algo2 = build(plan)
 image2 = reconstruct(algo2, raw)
@@ -125,15 +125,15 @@ Optionally, `AbstractImageReconstruction.prepare(algo)` computes results after `
 
 ### Advanced topics
 
-#### Serialization
+#### Saving and registering plans
 
-Save and load plans as TOML files:
+Save and load plans as TOML files of a modality:
 
-- `savePlan(io, plan)` / `loadPlan(io, modules)` for round-trip serialization
-- Full type preservation with module resolution
-- Custom serialization styles for advanced use cases
-- Plans as templates for repeated reconstructions
-- See [Serialization](generated/howto/serialization.md) and [Storage](generated/howto/storage.md)
+- `savePlan(io, plan, modality)` / `loadPlan(io, modality)`, with links, cache sizes and a format version
+- Types are looked up in the registered modules of the modality only
+- `StructUtils.lower` and `lift` of the modality or of a caller's style for custom values
+- Plans as templates in the registry of a modality: `plannames`, `RecoPlan(modality, name)`, `reconstruct(modality, name, data)`
+- See [Saving and Loading Plans](generated/howto/saving.md) and [Registering Plans](generated/howto/registering.md)
 
 #### Setting properties
 

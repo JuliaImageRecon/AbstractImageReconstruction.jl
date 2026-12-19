@@ -1,0 +1,249 @@
+# Types, modalities and helpers shared by modalities.jl and plan_files.jl
+
+# The module whose types plans of the test modalities may contain
+module M4Types
+using AbstractImageReconstruction
+const AIR = AbstractImageReconstruction
+
+abstract type AbstractM4Algo <: AbstractImageReconstructionAlgorithm end
+abstract type AbstractM4Params <: AbstractImageReconstructionParameters end
+abstract type AbstractM4Solver <: AbstractM4Params end
+
+@enum M4Color m4red m4green m4blue
+
+# A struct without any method of AIR, saved as its type and fields
+struct M4Spec
+  n::Int64
+  name::String
+  weights::Vector{Float64}
+end
+
+# Saved with a `lower`/`lift` of the modality
+struct M4Deg
+  value::Float64
+end
+
+# A file-backed value, found by its id with a caller's style
+struct M4File
+  path::String
+  id::String
+end
+
+# Named functions for links and values
+m4_count(frames) = length(frames)
+m4_sum(frames, iterations) = Float64(sum(frames) + iterations)
+m4_square(x) = x^2
+
+# Counts the computations of the cached call in `perform`
+const M4_OPCALLS = Ref(0)
+m4_operator(n) = (M4_OPCALLS[] += 1; n)
+
+@parameter struct M4Pre <: AbstractM4Params
+  frames::Vector{Int64} = Int64[]
+  numAverages::Int64 = 1
+end
+
+@parameter struct M4SolverA <: AbstractM4Solver
+  iterations::Int64 = 10
+  reg::Float64 = 0.1
+end
+
+@parameter struct M4SolverB <: AbstractM4Solver
+  iterations::Int64 = 5
+end
+
+# Not exported, in a submodule
+module Inner
+using AbstractImageReconstruction
+using ..M4Types: AbstractM4Solver
+@parameter struct M4SolverD <: AbstractM4Solver
+  iterations::Int64 = 2
+end
+end
+
+@parameter struct M4Steps <: AbstractM4Params
+  steps::Vector{AbstractM4Params} = AbstractM4Params[]
+  label::String = "steps"
+end
+
+@parameter struct M4Values <: AbstractM4Params
+  int::Int64 = 0
+  float32::Float32 = 0.0f0
+  complex::ComplexF64 = 0.0im
+  cvec::Vector{ComplexF32} = ComplexF32[]
+  str::String = ""
+  sym::Symbol = :a
+  color::M4Color = m4red
+  realtype::Type{<:Real} = Float64
+  anytype::Type = Int64
+  fn::Function = identity
+  urange::UnitRange{Int64} = 1:1
+  srange::AbstractRange{Float64} = 0.0:1.0:1.0
+  tup::Tuple{Int64, Float64, String} = (0, 0.0, "")
+  ntup::NTuple{3, Int64} = (0, 0, 0)
+  nt::NamedTuple{(:a, :b), Tuple{Int64, String}} = (a = 0, b = "")
+  ntabstract::NamedTuple = (;)
+  opt::Union{Nothing, Float64} = 1.0
+  vec::Vector{Int64} = Int64[]
+  matrix::Matrix{Float64} = zeros(0, 0)
+  cube::Array{Int64, 3} = zeros(Int64, 0, 0, 0)
+  spec::M4Spec = M4Spec(0, "", Float64[])
+  real::Real = 0
+  anyval::Any = nothing
+  absvec::AbstractVector = Int64[]
+end
+
+@parameter struct M4Custom <: AbstractM4Params
+  angle::M4Deg = M4Deg(0.0)
+  angles::Vector{M4Deg} = M4Deg[]
+  file::M4File = M4File("", "")
+  frames::Vector{Int64} = Int64[]
+end
+
+@reconstruction struct M4Algo{S <: AbstractM4Solver} <: AbstractM4Algo
+  pre::M4Pre
+  solver::S
+  scale::Float64 = 1.0
+end
+function AIR.perform(algo::M4Algo, x)
+  n = @cached :plan maxsize=3 m4_operator(algo.pre.numAverages)
+  return algo.scale * n * x
+end
+
+@reconstruction struct M4ParamAlgo{P <: AbstractM4Params} <: AbstractM4Algo
+  params::P
+  scale::Float64 = 1.0
+end
+AIR.perform(algo::M4ParamAlgo, x) = algo.scale * x
+
+@reconstruction struct M4Two{A <: AbstractM4Algo, B <: AbstractM4Algo} <: AbstractM4Algo
+  first::A
+  second::B
+end
+AIR.perform(algo::M4Two, x) = reconstruct(algo.second, reconstruct(algo.first, x))
+end # module M4Types
+
+# Registered later with `addmodule!`
+module M4Extra
+using AbstractImageReconstruction
+using ..M4Types: AbstractM4Solver
+@parameter struct M4SolverC <: AbstractM4Solver
+  iterations::Int64 = 3
+end
+end
+
+# Never registered
+module M4Other
+struct M4Foreign
+  x::Int64
+end
+end
+
+using .M4Types
+using .M4Types: AbstractM4Algo, AbstractM4Params, AbstractM4Solver, M4Pre, M4SolverA, M4SolverB, M4Steps, M4Values, M4Custom, M4Algo, M4ParamAlgo, M4Two, M4Spec, M4Deg,
+  M4File, M4Color, m4red, m4green, m4blue, m4_count, m4_sum, m4_square, M4_OPCALLS
+
+# The modality of the M4Types algorithms, with a registry over a temporary folder
+struct M4Mod <: AbstractModality end
+const M4_DIR = mktempdir()
+const M4_REGISTRY = AIR.PlanRegistry(paths = [M4_DIR], modules = [M4Types])
+AIR.registry(::M4Mod) = M4_REGISTRY
+AIR.modality(::Type{<:M4Types.AbstractM4Algo}) = M4Mod()
+
+StructUtils.lower(::M4Mod, x::M4Deg) = "$(x.value) deg"
+StructUtils.lift(::M4Mod, ::Type{M4Deg}, source::AbstractString) = (M4Deg(parse(Float64, first(split(source)))), source)
+
+# A modality with three format versions for the migration tests
+struct M4MigMod <: AbstractModality end
+const M4_MIG_REGISTRY = AIR.PlanRegistry(paths = String[], modules = [M4Types])
+AIR.registry(::M4MigMod) = M4_MIG_REGISTRY
+AIR.formatversion(::M4MigMod) = 3
+const M4_MIGRATIONS = Int[]
+
+# A modality with its own name in files
+struct M4Named <: AbstractModality end
+const M4_NAMED_REGISTRY = AIR.PlanRegistry(paths = String[], modules = [M4Types])
+AIR.registry(::M4Named) = M4_NAMED_REGISTRY
+AIR.modalityname(::M4Named) = "named-modality"
+
+# A modality whose registry also holds Base, for functions of Base as values
+struct M4BaseMod <: AbstractModality end
+const M4_BASE_REGISTRY = AIR.PlanRegistry(paths = String[], modules = [M4Types])
+AIR.registry(::M4BaseMod) = M4_BASE_REGISTRY
+
+# A caller's style: finds files by their id
+const M4_FILES = Dict("abc" => "/server/abc.sino")
+struct M4Server <: AbstractPlanStyle
+  modality::M4Mod
+end
+AIR.modality(style::M4Server) = style.modality
+function StructUtils.lift(::M4Server, ::Type{T}, source::AbstractDict) where {T <: M4File}
+  return (M4File(M4_FILES[source["id"]], source["id"]), source)
+end
+
+# A caller's style that writes files by their id only
+struct M4Writer <: AbstractPlanStyle
+  modality::M4Mod
+end
+AIR.modality(style::M4Writer) = style.modality
+StructUtils.lower(::M4Writer, x::M4File) = Dict("path" => "", "id" => x.id)
+
+# Set by code that a plan file must not be able to run
+const M4_EVALUATED = Ref(false)
+
+# Helpers
+
+# Equality of values with their types, field by field for structs (whose `==` compares array fields by identity)
+function deepeq(a, b)
+  typeof(a) == typeof(b) || return false
+  a isa Union{Number, AbstractString, Symbol, Type, Function, Nothing, Enum} && return isequal(a, b)
+  a isa AbstractImageReconstructionAlgorithm && return a == b
+  a isa AbstractArray && return size(a) == size(b) && all(i -> deepeq(a[i], b[i]), eachindex(a, b))
+  a isa Union{Tuple, NamedTuple} && return all(i -> deepeq(a[i], b[i]), 1:length(a))
+  if isstructtype(typeof(a))
+    return all(1:nfields(a)) do i
+      isdefined(a, i) == isdefined(b, i) && (!isdefined(a, i) || deepeq(getfield(a, i), getfield(b, i)))
+    end
+  end
+  return isequal(a, b)
+end
+
+function savetext(plan, style = M4Mod())
+  io = IOBuffer()
+  savePlan(io, plan, style)
+  return String(take!(io))
+end
+loadtext(text::AbstractString, style = M4Mod()) = loadPlan(IOBuffer(text), style)
+roundtrip(plan, style = M4Mod()) = loadtext(savetext(plan, style), style)
+savedict(plan, style = M4Mod()) = TOML.parse(savetext(plan, style))
+tomltext(dict) = sprint(TOML.print, dict)
+
+m4_algo(; frames = [1, 2, 3], iterations = 4, scale = 2.0, solver = M4SolverA(iterations = iterations)) =
+  M4Algo(pre = M4Pre(frames = frames, numAverages = 2), solver = solver, scale = scale)
+m4_plan(; kwargs...) = toPlan(m4_algo(; kwargs...))
+
+# The module path of M4Types as written in files ("M4Types" or "Main.M4Types"), taken from a saved file
+const M4_PREFIX = Ref{String}("")
+function m4prefix()
+  if isempty(M4_PREFIX[])
+    saved = savedict(m4_plan())["plan"]["pre"]["_type"]
+    M4_PREFIX[] = String(first(rsplit(saved, '.'; limit = 2)))
+  end
+  return M4_PREFIX[]
+end
+# The name of a type or function of M4Types as written in files
+m4name(name) = m4prefix() * "." * name
+# The same for another module next to M4Types
+othername(mod, name) = replace(m4prefix(), "M4Types" => mod) * "." * name
+
+# Whether the path of a `PlanError` is `p` (from the root plan, or from the file's `plan` table)
+pathis(err, p) = err isa PlanError &&
+  (err.path == p || err.path == (isempty(p) ? "plan" : "plan." * p))
+
+# The first `n` lines of a text without comments and surrounding spaces
+headlines(text, n = 3) = [strip(first(split(l, '#'))) for l in first(split(text, '\n'), n)]
+
+function setmtime(file, t)
+  run(`touch -d @$(round(Int, t)) $file`)
+  return file
+end

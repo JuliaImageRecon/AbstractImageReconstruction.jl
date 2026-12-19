@@ -10,5 +10,5 @@ include("Keys.jl")
 include("Macro.jl")
 include("Interface.jl")
 
-export @cached, AbstractModality, byidentity, bycontents, cachesize!, emptycaches!, cacheinfo
-@compat public cachekey, modality
+export @cached, byidentity, bycontents, cachesize!, emptycaches!, cacheinfo
+@compat public cachekey

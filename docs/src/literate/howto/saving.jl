@@ -1,0 +1,230 @@
+include("../../literate/example/example_include_all.jl") #hide
+
+# # Saving and Loading Plans
+# A `RecoPlan` is saved as a TOML file and loaded again. The file holds the structure of the algorithm and the values
+# of its properties, not the binary representation of the algorithm. A plan loaded from a file is built with the
+# keyword constructors of the package, so the file stays usable as long as the keywords do. Plans are saved for a
+# modality, here the modality `Radon` of the example package (see the interface of the example): the modality
+# names the file, gives its format version and holds the modules whose types the file may contain.
+
+# ## Saving and loading a plan
+# We save a direct reconstruction of the example. `savePlan` takes a file name or an `IO`, the plan and the modality;
+# without the modality it uses that of the algorithm:
+pre = RadonPreprocessingParameters(frames = collect(1:3))
+reco = RadonFilteredBackprojectionParameters(; angles = angles[1:4], shape, window = :hann)
+plan = toPlan(DirectRadonAlgorithm(; pre, reco))
+savePlan(stdout, plan, Radon())
+
+# The header gives the modality, the format version of the modality's files and the syntax version of
+# AbstractImageReconstruction. Each plan is a table with its type under `_type`, written with the module path from a
+# module of the registry of the modality. Properties that are missing are not written, so a plan cleared with
+# `clear!` is a template:
+clear!(plan)
+savePlan(stdout, plan, Radon())
+
+# `loadPlan` takes the file and the modality. Types are looked up in the registered modules and their submodules and
+# in Julia's `Base`, functions in the registered modules only. No code is loaded from a file, and loading calls no
+# function or constructor of other modules:
+io = IOBuffer()
+savePlan(io, toPlan(DirectRadonAlgorithm(; pre, reco)), Radon())
+seekstart(io)
+loaded = loadPlan(io, Radon())
+#-
+loaded.reco.angles == reco.angles
+
+# ## Writing values
+# AbstractImageReconstruction saves numbers (also complex ones), strings, symbols, enums, types and functions with a
+# name, ranges, tuples, named tuples, `nothing`, arrays of any dimension, and parameters and algorithms as plans. A
+# struct of a registered module is saved as its type and fields, and loaded with the constructor that takes the fields
+# in order; such types need no dependency on AbstractImageReconstruction.
+
+# A value is read as the declared type of its property. If the declared type does not determine the type of the value,
+# the type is saved with it. For a declared type with type parameters, the loader takes their upper bounds: the
+# regularization terms of the iterative reconstruction are read as a vector of `AbstractRegularization`, and since that
+# element type is abstract, the file holds the type of each term:
+plan = RecoPlan(IterativeRadonReconstructionParameters; solver = CGNR, iterations = 10,
+  reg = [L2Regularization(0.001), PositiveRegularization()], shape)
+savePlan(stdout, plan, Radon())
+
+# A value that cannot be saved, such as an operator, a closure or an array on a GPU, is an `ArgumentError` that names
+# the property. Here a closure is the value of a parameter of this page, whose module we add to the registry:
+@parameter struct ScaleParameters <: AbstractRadonParameters
+  scale::Any
+end
+addmodule!(Radon(), @__MODULE__)
+try
+  savePlan(stdout, RecoPlan(ScaleParameters; scale = x -> 2x), Radon())
+catch err
+  showerror(stdout, err)
+end
+
+# ## Saving links
+# A link is saved with the name of its function and the paths of its sources relative to the plan of the property, with
+# `^` for the parent. A derived property is saved as its link only, a set one with its value and its link:
+plan = RecoPlan(DirectRadonAlgorithm; pre = RecoPlan(RadonPreprocessingParameters; frames = collect(1:3)),
+  reco = RecoPlan(RadonBackprojectionParameters))
+link!(framecount, plan.pre, :numAverages, plan.pre, :frames)
+savePlan(stdout, plan, Radon())
+
+# The function of a link must be a function with a name in a registered module, here `framecount` of the example
+# package. Functions of other modules, also those of Julia's `Base` such as `length`, are not saved and not loaded:
+# loading a plan computes its links, so a file may only call functions of the registered modules. A modality that
+# registers `Base` itself with `addmodule!` lets its files call any function of `Base`. A link with an anonymous
+# function cannot be saved either:
+link!(frames -> length(frames), plan.pre, :numAverages, plan.pre, :frames)
+try
+  savePlan(stdout, plan, Radon())
+catch err
+  showerror(stdout, err)
+end
+
+# The sizes of the caches of the plan store set with `cachesize!` (see the how-to on caching) are saved in the table
+# `caches` and set again when the plan is loaded.
+
+# ## Customizing values
+# Values of other types are saved with methods of `StructUtils.lower` and `StructUtils.lift` with the modality as the
+# StructUtils style. As an example, we add a back projection with a geometry of
+# [CTOperators.jl](https://github.com/JuliaImageRecon/CTOperators.jl), in a module of its own:
+module GeometryReco
+using AbstractImageReconstruction, CTOperators
+using ..OurRadonReco
+export CustomGeomBackprojectionParameters
+@parameter struct CustomGeomBackprojectionParameters{G <: AbstractProjectionGeometry} <: AbstractDirectRadonReconstructionParameters
+  n::Int64
+  geometry::G
+end
+function (params::CustomGeomBackprojectionParameters)(::Type{<:AbstractDirectRadonAlgorithm}, data::AbstractArray{T, 3}) where {T}
+  image = GridGeometry((params.n, params.n, params.geometry.nv); center = (0, 0, 0))
+  return adjoint(JosephProjector(image, params.geometry)) * data
+end
+end
+using .GeometryReco
+
+# Plans may contain its types, and those of CTOperators, once the modules are added to the registry of the modality:
+addmodule!(Radon(), GeometryReco)
+addmodule!(Radon(), CTOperators)
+reco = RecoPlan(CustomGeomBackprojectionParameters; n = shape[1],
+  geometry = parallel_beam(; angles = angles[1:4], nu = size(sinograms, 1), nv = shape[3], du = 1.0))
+length(sprint(savePlan, reco, Radon()))
+
+# The geometry is a struct of CTOperators, so it is saved with all its fields, the vectors of every view. A geometry
+# made by `parallel_beam` is described by its angles and the number and size of the detector cells. We save these
+# with a `lower` method for the modality:
+using AbstractImageReconstruction.StructUtils, LinearAlgebra
+function StructUtils.lower(::Radon, value::ParallelBeam)
+  return Dict(
+    "angles" => [atan(-value.direction[1, k], value.direction[2, k]) for k in 1:size(value.direction, 2)],
+    "nu" => value.nu, "nv" => value.nv, "du" => norm(value.u[:, 1]), "dv" => norm(value.v[:, 1]))
+end
+savePlan(stdout, reco, Radon())
+
+# The field is declared with an abstract type, so the type of the geometry is saved with it. `lift` gets that type and
+# the table, and returns the value and a state, as StructUtils expects:
+function StructUtils.lift(::Radon, ::Type{<:ParallelBeam}, source::AbstractDict)
+  geometry = parallel_beam(; angles = Float64.(source["angles"]), nu = source["nu"], nv = source["nv"],
+    du = source["du"], dv = source["dv"])
+  return geometry, source
+end
+io = IOBuffer()
+savePlan(io, reco, Radon())
+seekstart(io)
+loaded = loadPlan(io, Radon())
+loaded.geometry.direction ≈ reco.geometry.direction && loaded.geometry.u ≈ reco.geometry.u
+
+# The methods hold only for geometries without detector offsets, which is enough for our example.
+
+# ## Checking files
+# Loading checks the file strictly. Errors are `PlanError`s with the path of the property: an unknown property, an
+# unknown type or a type outside of the registered modules, a value of the wrong type, a file of another modality, a
+# format newer than the package, and a missing header. For example, a misspelled property:
+text = """
+modality = "Radon"
+format = 1
+syntax = 1
+
+[plan]
+_type = "OurRadonReco.RadonPreprocessingParameters"
+numAverage = 2
+"""
+try
+  loadPlan(IOBuffer(text), Radon())
+catch err
+  showerror(stdout, err)
+end
+
+# Files without the header are rejected:
+try
+  loadPlan(IOBuffer("[plan]\n_type = \"OurRadonReco.RadonPreprocessingParameters\"\n"), Radon())
+catch err
+  showerror(stdout, err)
+end
+
+# ## Using a caller's style
+# A caller of a package, such as a reconstruction server, may need to save or load some values differently. It defines
+# its own style, a subtype of `AbstractPlanStyle` with a modality. `lower` and `lift` methods that the style does not
+# define fall back to those of the modality, then to those of AbstractImageReconstruction. The header, the format and
+# `migrate` come from the modality, so the files are the same with either style.
+
+# As an example, a preprocessing step reads sinograms from a file, which is saved by its path and an id of its
+# content:
+module SinogramFiles
+using AbstractImageReconstruction
+using ..OurRadonReco
+export SinogramFile, SinogramFileParameters
+struct SinogramFile
+  path::String
+  id::String
+end
+@parameter struct SinogramFileParameters <: AbstractRadonPreprocessingParameters
+  file::SinogramFile
+  frames::Vector{Int64} = Int64[]
+end
+end
+using .SinogramFiles
+addmodule!(Radon(), SinogramFiles)
+plan = RecoPlan(SinogramFileParameters; file = SinogramFile("/data/scan_1.h5", "c0ffee"))
+savePlan(stdout, plan, Radon())
+
+# A server keeps its files elsewhere and finds them by their id. Its style lifts the file from the id:
+struct ServerStyle <: AbstractPlanStyle
+  modality::Radon
+  files::Dict{String, String}
+end
+AbstractImageReconstruction.modality(style::ServerStyle) = style.modality
+function StructUtils.lift(style::ServerStyle, ::Type{SinogramFile}, source::AbstractDict)
+  return SinogramFile(style.files[source["id"]], source["id"]), source
+end
+server = ServerStyle(Radon(), Dict("c0ffee" => "/srv/sinograms/c0ffee.h5"))
+io = IOBuffer()
+savePlan(io, plan, server)
+seekstart(io)
+loadPlan(io, server).file
+
+# The same file loads with the modality alone, with the path as saved:
+seekstart(io)
+loadPlan(io, Radon()).file
+
+# ## Migrating plan files
+# When a package renames a type or a property, its plan files change. The package then increases the format version
+# of its modality with `formatversion` and defines `migrate` from the previous version. `migrate` changes the parsed
+# TOML before any type is looked up; files are migrated one version after the other. The helpers `renametype!` and
+# `renameproperty!` cover the usual changes. Say format 1 had a parameter `RadonFramesParameters` with a property
+# `averages`:
+const AIR = AbstractImageReconstruction
+AIR.formatversion(::Radon) = 2
+function AIR.migrate(::Radon, ::Val{1}, dict)
+  AIR.renametype!(dict, "OurRadonReco.RadonFramesParameters" => "OurRadonReco.RadonPreprocessingParameters")
+  return AIR.renameproperty!(dict, "OurRadonReco.RadonPreprocessingParameters", "averages" => "numAverages")
+end
+text = """
+modality = "Radon"
+format = 1
+syntax = 1
+
+[plan]
+_type = "OurRadonReco.RadonFramesParameters"
+averages = 2
+"""
+loadPlan(IOBuffer(text), Radon())
+
+# A file of a newer format than the package is an error that asks to update the package.
