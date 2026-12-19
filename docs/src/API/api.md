@@ -8,6 +8,7 @@ REPL one can access this documentation by entering the help mode with `?`
 AbstractImageReconstruction.AbstractImageReconstructionAlgorithm
 AbstractImageReconstruction.AbstractImageReconstructionParameters
 AbstractImageReconstruction.@reconstruction
+AbstractImageReconstruction.@state
 AbstractImageReconstruction.@parameter
 AbstractImageReconstruction.@chain
 AbstractImageReconstruction.validate!

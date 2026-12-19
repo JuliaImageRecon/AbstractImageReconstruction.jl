@@ -106,6 +106,7 @@ end
 
 @testset "AbstractImageReconstruction.jl" begin
   include("algorithm_api.jl")
+  include("algorithm_state.jl")
   include("algorithm_running.jl")
   include("caching.jl")
   include("reco_plan.jl")

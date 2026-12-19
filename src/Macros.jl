@@ -8,10 +8,11 @@ struct FieldSpec
   type::Any # something or notspecified
   default::Any # something or notspecified
   doc::Any # docstring expression or nothing
+  isstate::Bool # marked with `@state`
 end
 
 # Specification of the field `ex` with the docstring `doc`, or `nothing` if `ex` is no field
-function FieldSpec(ex, doc)
+function FieldSpec(ex, doc; isstate = false)
   isconst, isatomic, type, default = false, false, notspecified, notspecified
   if Meta.isexpr(ex, :macrocall) && ex.args[1] == Symbol("@atomic")
     isatomic = true
@@ -33,7 +34,7 @@ function FieldSpec(ex, doc)
     return nothing
   end
   name = Meta.isexpr(name, :escape) ? name.args[1] : name
-  return FieldSpec(isconst, isatomic, name, type, default, doc)
+  return FieldSpec(isconst, isatomic, name, type, default, doc, isstate)
 end
 
 function expr(spec::FieldSpec)
@@ -105,6 +106,9 @@ function parse_struct_spec(macroname::String, struct_expr, root::Type)
       doc = item
     elseif Meta.isexpr(item, :macrocall) && item.args[1] == Symbol("@validate")
       validate_body = item.args[3]
+    elseif Meta.isexpr(item, :macrocall) && item.args[1] == Symbol("@state")
+      push!(fields, statefield(macroname, name, item.args[3], doc))
+      doc = nothing
     elseif Meta.isexpr(item, :macrocall) && item.args[1] != Symbol("@atomic")
       @warn "Unexpected macro call $(item.args[1]) in $macroname struct $name"
     elseif item isa Symbol || item isa Expr
@@ -117,6 +121,17 @@ function parse_struct_spec(macroname::String, struct_expr, root::Type)
   end
 
   return StructSpec(name, type_params, abstract_base, ismutable, fields, validate_body)
+end
+
+function statefield(macroname, name, ex, doc)
+  if macroname != "@reconstruction"
+    throw(ArgumentError("`@state` marks fields of @reconstruction structs, not of $macroname struct $name"))
+  end
+  field = FieldSpec(ex, doc; isstate = true)
+  if isnothing(field) || field.default === notspecified
+    throw(ArgumentError("state field `$ex` of @reconstruction struct $name needs a default: `@state name::T = default`"))
+  end
+  return field
 end
 
 # Resolve the name of a supertype expression in `mod` if possible
@@ -199,12 +214,13 @@ function _build_validation_method(spec::StructSpec)
 end
 
 function _build_kwarg_constructor(spec::StructSpec)
+  fields = filter(field -> !field.isstate, spec.fields)
   # A constructor without keywords would overwrite the positional one
-  isempty(spec.fields) && return :()
-  kwargs = [kw(field) for field in spec.fields]
+  isempty(fields) && return :()
+  kwargs = [kw(field) for field in fields]
   return :(
     function $(spec.name)(; $(kwargs...))
-      _value = $(spec.name)($((field.name for field in spec.fields)...))
+      _value = $(spec.name)($((field.name for field in fields)...))
       $AbstractImageReconstruction.validate!(_value)
       return _value
     end
@@ -233,7 +249,7 @@ function _build_fielddocs(spec::StructSpec)
 end
 
 function _warn_defaults(spec::StructSpec)
-  fields_with_defaults = [field.name for field in spec.fields if field.default !== notspecified]
+  fields_with_defaults = [field.name for field in spec.fields if field.default !== notspecified && !field.isstate]
   if !isempty(fields_with_defaults)
     @warn "Fields with default values ($fields_with_defaults) are not available as keyword arguments " *
           "when constructor=false. Handle defaults in your custom constructor."
@@ -446,10 +462,11 @@ function define_algorithm(mod::Module, spec::StructSpec; generate_constructor::B
                                      :(_internals::$AlgorithmInternals)
 
   constructors = if generate_constructor
-    names = [field.name for field in spec.fields]
+    names = [field.name for field in spec.fields if !field.isstate]
+    values = [field.isstate ? field.default : field.name for field in spec.fields]
     quote
       function $(spec.name)($(names...))
-        return $(spec.name)($(names...), $AlgorithmInternals())
+        return $(spec.name)($(values...), $AlgorithmInternals())
       end
       $(_build_kwarg_constructor(spec))
       $(_build_fielddefaults(spec))
@@ -458,6 +475,9 @@ function define_algorithm(mod::Module, spec::StructSpec; generate_constructor::B
     :()
   end
 
+  states = Tuple(field.name for field in spec.fields if field.isstate)
+  statefields = isempty(states) ? :() : :($AbstractImageReconstruction.statefields(::Type{<:$(spec.name)}) = $states)
+
   return quote
     $(_build_supertype_check(mod, "@reconstruction", spec, AbstractImageReconstructionAlgorithm))
     $(_build_struct_definition(spec, Any[internals_field]))
@@ -465,6 +485,7 @@ function define_algorithm(mod::Module, spec::StructSpec; generate_constructor::B
     $(_build_validation_method(spec))
     $(_build_fielddocs(spec))
     $AbstractImageReconstruction.internals(algo::$(spec.name)) = getfield(algo, :_internals)
+    $statefields
   end
 end
 
@@ -474,6 +495,7 @@ export @reconstruction
       "Optional field docstring"
       step::StepType
       setting::Type = default
+      @state name::Type = default
       ...
       @validate begin
         ...
@@ -492,11 +514,15 @@ function AbstractImageReconstruction.perform(algo::AlgoName, data)
 end
 ```
 
+Fields marked with [`@state`](@ref) hold data that the algorithm derives from its other fields, usually in
+[`prepare`](@ref AbstractImageReconstruction.prepare). They are not properties of plans and `==`, `hash`, `show` and
+the cache key of the algorithm ignore them.
+
 The macro generates:
 - The struct with one hidden field `_internals::AlgorithmInternals`. Fields starting with `_` are not properties of
   plans.
 - A keyword constructor over the visible fields with their defaults, which calls `validate!`, and a positional
-  constructor over the visible fields. Both create fresh internals.
+  constructor over the visible fields. Both create fresh internals and set the state fields to their defaults.
 - `AbstractImageReconstruction.internals(algo)`.
 - A `validate!` method (if `@validate` is used).
 - Records of the defaults and docstrings of the fields, which printing a plan and [`fielddoc`](@ref) show (defaults
@@ -519,6 +545,14 @@ A given supertype must be a subtype of `AbstractImageReconstructionAlgorithm`.
   iterations::Int = 10
 end
 
+# Algorithm with state, filled by `prepare`
+@reconstruction mutable struct WeightedReconstruction{S} <: AbstractImageReconstructionAlgorithm
+  solver::S
+  "Weights computed from the solver"
+  @state weights::Union{Nothing, Vector{Float64}} = nothing
+end
+AbstractImageReconstruction.prepare(algo::WeightedReconstruction) = algo.weights = computeweights(algo.solver)
+
 # Algorithm with a custom constructor
 @reconstruction constructor=false struct ScaledAlgorithm{T <: AbstractFloat} <: AbstractImageReconstructionAlgorithm
   factor::T
@@ -533,6 +567,26 @@ macro reconstruction(ex...)
   generate_constructor = parse_options("@reconstruction", ex[1:end-1])
   spec = parse_struct_spec("@reconstruction", ex[end], AbstractImageReconstructionAlgorithm)
   return esc(define_algorithm(__module__, spec; generate_constructor))
+end
+
+export @state
+"""
+    @state name::Type = default
+
+Mark a field of a [`@reconstruction`](@ref) struct as state: data the algorithm derives from its other fields, for
+example in [`prepare`](@ref AbstractImageReconstruction.prepare), which [`build`](@ref) calls. A default is required.
+State fields are not properties of plans, so `RecoPlan`, `toPlan`, `build`, `savePlan`, `loadPlan`, `setAll!` and
+paths do not see them. The generated constructors set them to their defaults, evaluated anew for each construction.
+`==`, `hash`, `show` and the cache key of the algorithm ignore them. A docstring before the field is kept like that of
+other fields.
+
+Steps may write state during [`reconstruct`](@ref), since calls on one algorithm run one at a time. An immutable struct
+holds state only in mutable containers, such as a `Ref` or a `Dict`.
+
+`@state` is only valid inside `@reconstruction`; `@parameter` and `@chain` reject it.
+"""
+macro state(ex)
+  throw(ArgumentError("`@state` marks fields inside a @reconstruction struct definition, got `@state $ex` outside one"))
 end
 
 export @reconstruction_internals

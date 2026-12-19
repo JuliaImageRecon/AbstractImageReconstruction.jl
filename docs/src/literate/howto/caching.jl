@@ -2,9 +2,10 @@ include("../../literate/example/example_include_all.jl") #hide
 
 # # Caching Results
 
-# Algorithms have no state: every field is a step or a setting. Results that are expensive to compute from the
-# settings, such as the projector of the iterative Radon reconstruction or a system matrix loaded from a file, are
-# cached instead. The `@cached` macro declares a cache for a step or for a single call. A sweep over a solver
+# Results that are expensive to compute from the settings, such as the projector of the iterative Radon reconstruction
+# or a system matrix loaded from a file, can be cached. A cache keeps them across rebuilds of an algorithm and across
+# the algorithms built from a plan, while a state field (see [Custom Constructors and Preparation](constructors.md))
+# holds data of one algorithm. The `@cached` macro declares a cache for a step or for a single call. A sweep over a solver
 # parameter then reuses the operator.
 
 # ## Caching a call

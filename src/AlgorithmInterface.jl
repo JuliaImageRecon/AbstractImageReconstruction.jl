@@ -227,8 +227,11 @@ function Base.wait(algo::AbstractImageReconstructionAlgorithm)
   return nothing
 end
 
-# Algorithms compare and print by their visible fields, like parameters
-visiblefields(::Type{T}) where {T} = filter(f -> !startswith(string(f), "_"), fieldnames(T))
+# Fields marked with `@state` in a `@reconstruction` struct
+statefields(::Type) = ()
+
+# Algorithms compare and print by their visible fields, like parameters; state is derived from them
+visiblefields(::Type{T}) where {T} = filter(f -> !startswith(string(f), "_") && !(f in statefields(T)), fieldnames(T))
 
 function Base.:(==)(a::T, b::T) where {T <: AbstractImageReconstructionAlgorithm}
   ismutabletype(T) && return a === b

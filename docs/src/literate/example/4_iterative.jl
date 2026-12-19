@@ -67,5 +67,6 @@ function AbstractImageReconstruction.perform(algo::IterativeRadonAlgorithm, data
   return algo.reco(IterativeRadonAlgorithm, op, sinograms)
 end
 
-# Algorithms have no state fields: every field is a step or a setting. The operator is computed from the parameters in each call.
+# This algorithm has no state fields: every field is a step or a setting, and the operator is computed from the parameters in each call.
+# The how-tos on custom constructors and on caching show how an algorithm keeps such results.
 # If our algorithms require parametric types that the keyword constructor cannot infer, we can also create custom constructors. See the how-to on custom constructors for more information.
