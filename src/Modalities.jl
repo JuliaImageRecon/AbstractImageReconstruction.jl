@@ -38,8 +38,8 @@ AbstractImageReconstruction.modality(::Type{<:AbstractRadonAlgorithm}) = Radon()
 
 The modality selects the methods of [`cachekey`](@ref AbstractImageReconstruction.cachekey) that apply in a run, holds
 the [`PlanRegistry`](@ref) with the plan files and modules of the modality, and is the style with which plans are saved
-and loaded (see [`AbstractPlanStyle`](@ref)): packages define `StructUtils.lower(::Radon, x)` and
-`StructUtils.lift(::Radon, ::Type{T}, source)` for values that need it.
+and loaded (see [`AbstractPlanStyle`](@ref)): packages define `StructUtils.lower(::Radon, x::T)` and
+`StructUtils.lift(::Radon, ::Type{<:T}, source)` for their value types.
 """
 abstract type AbstractModality <: AbstractPlanStyle end
 

@@ -94,7 +94,7 @@ Parameters can be composed using the `@chain` macro to create processing pipelin
 
 - Can be partially specified (templates for reconstruction)
 - Supports property modification and recursive setting
-- Customizable serialization to TOML with type preservation via StructUtils.jl
+- Serialization to TOML, with `StructUtils.lower` and `lift` methods of a modality for its value types
 
 See [Iterative Reconstruction Result](generated/example/5_iterative_result.md) for RecoPlan usage examples.
 

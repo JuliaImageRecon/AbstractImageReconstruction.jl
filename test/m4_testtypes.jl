@@ -11,11 +11,25 @@ abstract type AbstractM4Solver <: AbstractM4Params end
 
 @enum M4Color m4red m4green m4blue
 
-# A struct without any method of AIR, saved as its type and fields
+# Saved with `lower`/`lift` of the modality as a table of its fields
 struct M4Spec
   n::Int64
   name::String
   weights::Vector{Float64}
+end
+
+# Values of an abstract type, saved by the modality with a `_type` entry
+abstract type AbstractM4Shape end
+struct M4Circle <: AbstractM4Shape
+  r::Float64
+end
+struct M4Square <: AbstractM4Shape
+  a::Float64
+end
+
+# A struct without `lower`/`lift` methods: cannot be saved
+struct M4Plain
+  x::Int64
 end
 
 # Saved with a `lower`/`lift` of the modality
@@ -68,26 +82,29 @@ end
 
 @parameter struct M4Values <: AbstractM4Params
   int::Int64 = 0
+  float::Float64 = 0.0
   float32::Float32 = 0.0f0
-  complex::ComplexF64 = 0.0im
-  cvec::Vector{ComplexF32} = ComplexF32[]
+  bool::Bool = false
   str::String = ""
   sym::Symbol = :a
   color::M4Color = m4red
   realtype::Type{<:Real} = Float64
   anytype::Type = Int64
   fn::Function = identity
-  urange::UnitRange{Int64} = 1:1
-  srange::AbstractRange{Float64} = 0.0:1.0:1.0
   tup::Tuple{Int64, Float64, String} = (0, 0.0, "")
   ntup::NTuple{3, Int64} = (0, 0, 0)
-  nt::NamedTuple{(:a, :b), Tuple{Int64, String}} = (a = 0, b = "")
-  ntabstract::NamedTuple = (;)
-  opt::Union{Nothing, Float64} = 1.0
+  nothingval::Nothing = nothing
   vec::Vector{Int64} = Int64[]
+  fvec::Vector{Float64} = Float64[]
+  syms::Vector{Symbol} = Symbol[]
+  colors::Vector{M4Color} = M4Color[]
+  tuples::Vector{Tuple{Int64, String}} = Tuple{Int64, String}[]
+  nested::Vector{Vector{Int64}} = Vector{Int64}[]
+  # Kinds without a default of AIR
+  plain::M4Plain = M4Plain(0)
+  complex::ComplexF64 = 0.0im
+  range::UnitRange{Int64} = 1:1
   matrix::Matrix{Float64} = zeros(0, 0)
-  cube::Array{Int64, 3} = zeros(Int64, 0, 0, 0)
-  spec::M4Spec = M4Spec(0, "", Float64[])
   real::Real = 0
   anyval::Any = nothing
   absvec::AbstractVector = Int64[]
@@ -98,6 +115,11 @@ end
   angles::Vector{M4Deg} = M4Deg[]
   file::M4File = M4File("", "")
   frames::Vector{Int64} = Int64[]
+  spec::M4Spec = M4Spec(0, "", Float64[])
+  complex::ComplexF64 = 0.0im
+  cvec::Vector{ComplexF32} = ComplexF32[]
+  shape::AbstractM4Shape = M4Circle(1.0)
+  shapes::Vector{AbstractM4Shape} = AbstractM4Shape[]
 end
 
 @reconstruction struct M4Algo{S <: AbstractM4Solver} <: AbstractM4Algo
@@ -140,8 +162,8 @@ end
 end
 
 using .M4Types
-using .M4Types: AbstractM4Algo, AbstractM4Params, AbstractM4Solver, M4Pre, M4SolverA, M4SolverB, M4Steps, M4Values, M4Custom, M4Algo, M4ParamAlgo, M4Two, M4Spec, M4Deg,
-  M4File, M4Color, m4red, m4green, m4blue, m4_count, m4_sum, m4_square, M4_OPCALLS
+using .M4Types: AbstractM4Algo, AbstractM4Params, AbstractM4Solver, AbstractM4Shape, M4Circle, M4Square, M4Plain,
+  M4Pre, M4SolverA, M4SolverB, M4Steps, M4Values, M4Custom, M4Algo, M4ParamAlgo, M4Two, M4Spec, M4Deg, M4File, M4Color, m4red, m4green, m4blue, m4_count, m4_sum, m4_square, M4_OPCALLS
 
 # The modality of the M4Types algorithms, with a registry over a temporary folder
 struct M4Mod <: AbstractModality end
@@ -150,8 +172,23 @@ const M4_REGISTRY = AIR.PlanRegistry(paths = [M4_DIR], modules = [M4Types])
 AIR.registry(::M4Mod) = M4_REGISTRY
 AIR.modality(::Type{<:M4Types.AbstractM4Algo}) = M4Mod()
 
+# Values of M4Types that the modality saves itself: a string, tables of fields, complex numbers as pairs, and an
+# abstract type with a `_type` entry
 StructUtils.lower(::M4Mod, x::M4Deg) = "$(x.value) deg"
 StructUtils.lift(::M4Mod, ::Type{M4Deg}, source::AbstractString) = (M4Deg(parse(Float64, first(split(source)))), source)
+StructUtils.lower(::M4Mod, x::M4File) = Dict("path" => x.path, "id" => x.id)
+StructUtils.lift(::M4Mod, ::Type{M4File}, source::AbstractDict) = (M4File(source["path"], source["id"]), source)
+StructUtils.lower(::M4Mod, x::M4Spec) = Dict("n" => x.n, "name" => x.name, "weights" => x.weights)
+StructUtils.lift(::M4Mod, ::Type{M4Spec}, source::AbstractDict) =
+  (M4Spec(source["n"], source["name"], Float64.(source["weights"])), source)
+StructUtils.lower(::M4Mod, x::Complex) = [Float64(real(x)), Float64(imag(x))]
+StructUtils.lift(::M4Mod, ::Type{T}, source::AbstractVector) where {T <: Complex} = (T(source[1], source[2]), source)
+const M4_SHAPES = Dict("M4Circle" => M4Circle, "M4Square" => M4Square)
+StructUtils.lower(::M4Mod, x::AbstractM4Shape) =
+  Dict("_type" => string(nameof(typeof(x))), "size" => getfield(x, 1))
+function StructUtils.lift(::M4Mod, ::Type{<:AbstractM4Shape}, source::AbstractDict)
+  return (M4_SHAPES[source["_type"]](source["size"]), source)
+end
 
 # A modality with three format versions for the migration tests
 struct M4MigMod <: AbstractModality end

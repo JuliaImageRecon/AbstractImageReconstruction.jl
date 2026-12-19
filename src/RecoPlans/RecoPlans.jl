@@ -56,8 +56,8 @@ mutable struct RecoPlan{T} <: AbstractRecoPlan{T}
   const properties::Dict{Symbol, PlanProperty}
   # Listeners registered by path from this plan, see `on(f, plan, path)`
   const observers::Vector{Any}
-  # Store of the `:plan` caches, a `CacheStore`; subplans use the store of their root
-  caches::Any
+  # Store of the `:plan` caches; subplans use the store of their root
+  caches::CacheStore
   function RecoPlan{T}() where {T<:PlanTarget}
     properties = Dict{Symbol, PlanProperty}(name => PlanProperty() for name in visiblefields(T))
     return new{T}(nothing, properties, Any[], CacheStore(:plan))
@@ -65,7 +65,7 @@ mutable struct RecoPlan{T} <: AbstractRecoPlan{T}
 end
 
 # A plan of `T` without values; plans are of the type without type parameters
-emptyplan(::Type{T}) where {T<:PlanTarget} = RecoPlan{getfield(parentmodule(T), nameof(T))}()
+emptyplan(::Type{T}) where {T<:PlanTarget} = RecoPlan{Base.typename(T).wrapper}()
 
 """
     RecoPlan(::Type{T}; kwargs...) where {T <: Union{AbstractImageReconstructionParameters,

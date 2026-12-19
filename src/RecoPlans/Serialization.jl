@@ -1,4 +1,4 @@
-# Plan files: types and functions by name, values, plans and links, the header and migration, the TOML writer
+# Plan files: types and functions by name, values, plans and links, the header and migration
 
 export savePlan, loadPlan
 @compat public renametype!, renameproperty!
@@ -7,37 +7,9 @@ export savePlan, loadPlan
 const SYNTAX = 1
 
 const HEADER_KEYS = ("modality", "format", "syntax")
-const FILE_KEYS = ("modality", "format", "syntax", "caches", "plan")
+const FILE_KEYS = (HEADER_KEYS..., "caches", "plan")
 
-# Table with the order of its entries. Sections are tables printed under a header (plans); other tables are inline.
-mutable struct TomlTable <: AbstractDict{String, Any}
-  const keys::Vector{String}
-  const vals::Vector{Any}
-  section::Bool
-end
-TomlTable(; section::Bool = false) = TomlTable(String[], Any[], section)
-Base.length(t::TomlTable) = length(t.keys)
-Base.iterate(t::TomlTable, i = 1) = i > length(t.keys) ? nothing : (t.keys[i] => t.vals[i], i + 1)
-function Base.get(t::TomlTable, k::AbstractString, default)
-  i = findfirst(==(k), t.keys)
-  return isnothing(i) ? default : t.vals[i]
-end
-Base.haskey(t::TomlTable, k::AbstractString) = k in t.keys
-function Base.getindex(t::TomlTable, k::AbstractString)
-  i = findfirst(==(k), t.keys)
-  isnothing(i) && throw(KeyError(k))
-  return t.vals[i]
-end
-function Base.setindex!(t::TomlTable, v, k::AbstractString)
-  i = findfirst(==(k), t.keys)
-  if isnothing(i)
-    push!(t.keys, String(k))
-    push!(t.vals, v)
-  else
-    t.vals[i] = v
-  end
-  return t
-end
+const TomlTable = Dict{String, Any}
 
 # State of saving or loading: the style, its modality, the registered modules, the path of the property, and the links
 # found while loading
@@ -71,13 +43,6 @@ cannotsave(path::AbstractString, message) =
 # Names of types and functions
 ########################################################################################################################
 
-function rootmodule(mod::Module)
-  while !(mod === Base || mod === Core) && parentmodule(mod) !== mod
-    mod = parentmodule(mod)
-  end
-  return mod
-end
-
 # Whether `mod` is Base, Core or one of their submodules
 function isbasemodule(mod::Module)
   while true
@@ -89,16 +54,12 @@ end
 
 identstring(s::Symbol) = Base.isidentifier(s) ? string(s) : string("var\"", s, "\"")
 
-# Modules in which names are looked up: the registered ones
-lookupmodules(ctx::PlanContext) = ctx.modules
-
 # Path of `mod` from a registered module, as names, or `nothing`
 function registeredpath(ctx::PlanContext, mod::Module)
   steps = Symbol[]
   m = mod
-  modules = lookupmodules(ctx)
   while true
-    any(r -> r === m, modules) && return pushfirst!(reverse!(steps), nameof(m))
+    any(r -> r === m, ctx.modules) && return pushfirst!(reverse!(steps), nameof(m))
     parentmodule(m) === m && return nothing
     push!(steps, nameof(m))
     m = parentmodule(m)
@@ -124,22 +85,11 @@ end
 
 # Name of a type as written to files, with its parameters
 function typestring(ctx::PlanContext, T, path::AbstractString)
-  if T isa Union
-    return "Union{" * join(map(t -> typestring(ctx, t, path), Base.uniontypes(T)), ", ") * "}"
-  elseif T === Union{}
-    return "Union{}"
-  elseif T isa UnionAll
+  if T isa UnionAll
     wrapper = Base.unwrap_unionall(T).name.wrapper
     wrapper === T || throw(cannotsave(path, "the type `$T` has free type parameters"))
     return wrappername(ctx, T, path)
-  elseif T isa Core.TypeofVararg
-    s = "Vararg{" * typestring(ctx, T.T, path)
-    isdefined(T, :N) && (s *= ", " * paramstring(ctx, T.N, path))
-    return s * "}"
   elseif T isa DataType
-    if T <: Array && !(T.parameters[1] isa TypeVar) && T.parameters[2] in (1, 2)
-      return (T.parameters[2] == 1 ? "Vector{" : "Matrix{") * paramstring(ctx, T.parameters[1], path) * "}"
-    end
     name = wrappername(ctx, T.name.wrapper, path)
     isempty(T.parameters) && return T === T.name.wrapper ? name : name * "{}"
     return name * "{" * join(map(p -> paramstring(ctx, p, path), T.parameters), ", ") * "}"
@@ -157,13 +107,8 @@ function wrappername(ctx::PlanContext, T, path::AbstractString)
 end
 
 function paramstring(ctx::PlanContext, p, path::AbstractString)
-  (p isa Type || p isa Core.TypeofVararg) && return typestring(ctx, p, path)
-  p isa Bool && return string(p)
-  p isa Int && return string(p)
-  p isa Symbol && return repr(p)
-  if p isa Tuple && all(x -> x isa Union{Symbol, Int, Bool}, p)
-    return "(" * join(map(x -> paramstring(ctx, x, path), p), ", ") * (length(p) == 1 ? ",)" : ")")
-  end
+  p isa Type && return typestring(ctx, p, path)
+  p isa Union{Bool, Int, Symbol} && return repr(p)
   throw(cannotsave(path, "the type parameter `$(repr(p))` of type $(typeof(p)) cannot be written to a plan file"))
 end
 
@@ -181,32 +126,31 @@ function functionstring(ctx::PlanContext, f, path::AbstractString)
   # Functions come from registered modules only, also those of Base, so that a file cannot call other functions
   steps = registeredpath(ctx, mod)
   if isnothing(steps) && isbasemodule(mod)
-    throw(cannotsave(path, "the function `$f` is a function of Julia's `$(rootmodule(mod))`; plan files name " *
+    throw(cannotsave(path, "the function `$f` is a function of Julia's module `$mod`; plan files name " *
                            "functions of the registered modules only, so that loading calls no other function"))
   end
   isnothing(steps) && throw(cannotsave(path, notregistered(ctx, "the function `$f`", mod)))
   return join(map(identstring, [steps; name]), ".")
 end
 
-function parsename(ctx::PlanContext, s::AbstractString, path::AbstractString)
-  ex = try
-    Meta.parse(s; raise = true)
+function parsename(s::AbstractString, path::AbstractString)
+  try
+    return Meta.parse(s; raise = true)
   catch
     throw(PlanError(path, "`$s` is not a valid type or function name"))
   end
-  return ex
 end
 
 # Type of the name `s` of a file
 function parsetype(ctx::PlanContext, s::AbstractString, path::AbstractString)
-  T = evaltype(ctx, parsename(ctx, s, path), s, path)
+  T = evaltype(ctx, parsename(s, path), s, path)
   (T isa Type || T isa Core.TypeofVararg) || throw(PlanError(path, "`$s` is not a type"))
   return T
 end
 
 # Function of the name `s` of a file
 function parsefunction(ctx::PlanContext, s::AbstractString, path::AbstractString)
-  ex = parsename(ctx, s, path)
+  ex = parsename(s, path)
   parts = dottedparts(ex)
   isnothing(parts) && throw(PlanError(path, "`$s` is not a function name"))
   f = evalname(ctx, parts, s, path, "function")
@@ -242,7 +186,7 @@ function evalname(ctx::PlanContext, parts::Vector{Symbol}, s, path, what)
                                                "$(modalityname(ctx.modality)) ($(registerednames(ctx)))"))
   end
   first = parts[1]
-  roots = Module[m for m in lookupmodules(ctx) if nameof(m) === first]
+  roots = Module[m for m in ctx.modules if nameof(m) === first]
   if istype && isempty(roots)
     first === :Base && push!(roots, Base)
     first === :Core && push!(roots, Core)
@@ -294,112 +238,80 @@ function evalparam(ctx::PlanContext, ex, s, path)
   if ex isa Expr && ex.head === :call && length(ex.args) == 2 && ex.args[1] === :Symbol && ex.args[2] isa String
     return Symbol(ex.args[2])
   end
-  ex isa Expr && ex.head === :tuple && return Tuple(map(p -> evalparam(ctx, p, s, path), ex.args))
   return evaltype(ctx, ex, s, path)
 end
 
 ########################################################################################################################
-# Types of values
+# Values
 ########################################################################################################################
 
-# Whether the type of a value is saved with it: if its declared type `D` does not determine it
-const TOML_NATIVE = Union{Bool, Int64, Float64, String}
+"""
+    StructUtils.lower(style::AbstractPlanStyle, x)
 
-function needstag(ctx::PlanContext, D, x, raw)
-  x isa Type && return !(D isa Type && D <: Type)
-  x isa Function && return !(D isa Type && D <: Function)
-  raw isa TomlTable && raw.section && return false
-  raw isa AbstractDict && (haskey(raw, "_type") || haskey(raw, "_value")) && return true
-  return infertype(ctx, D, raw) !== typeof(x)
+Lower the value `x` of a property for a plan file with `style`: return a TOML value (a string, an integer, a float, a
+boolean, a vector or a dictionary with string keys) whose entries may be values that are lowered again. A package
+defines methods for the value types of its modality, `StructUtils.lower(::MyModality, x::MyType)`, together with
+`StructUtils.lift`. Methods that a caller's style does
+not define fall back to its modality, and those of a modality to the defaults of AbstractImageReconstruction:
+
+- booleans, integers, floats and strings as TOML values (integers as `Int64`, floats as `Float64`);
+- symbols and enums by their name, `nothing` as an empty table;
+- `Vector`s and `Tuple`s element by element;
+- types and named functions by their name in the registered modules of the modality, see [`PlanRegistry`](@ref).
+
+[`savePlan`](@ref) throws an `ArgumentError` that names the property for a value without a method.
+"""
+StructUtils.lower(style::AbstractPlanStyle, x) = StructUtils.lower(modality(style), x)
+StructUtils.lower(::AbstractModality, x) = x
+StructUtils.lower(::AbstractModality, x::Bool) = x
+StructUtils.lower(::AbstractModality, x::Integer) = Int64(x)
+StructUtils.lower(::AbstractModality, x::AbstractFloat) = Float64(x)
+StructUtils.lower(::AbstractModality, x::AbstractString) = String(x)
+StructUtils.lower(::AbstractModality, x::Union{Symbol, Enum}) = string(Symbol(x))
+StructUtils.lower(::AbstractModality, ::Nothing) = TomlTable()
+StructUtils.lower(::AbstractModality, x::Union{Vector, Tuple}) = Any[x...]
+StructUtils.lower(m::AbstractModality, x::Type) = (ctx = plancontext(m); typestring(ctx, x, ctx.path))
+StructUtils.lower(m::AbstractModality, f::Function) = (ctx = plancontext(m); functionstring(ctx, f, ctx.path))
+
+"""
+    StructUtils.lift(style::AbstractPlanStyle, ::Type{T}, source)
+
+Lift a value of the declared type `T` of a property from the parsed TOML `source` of a plan file with `style`, and
+return the value and a state, as `StructUtils.lift` does: `(value, source)`. The value must be of type `T`. Methods
+that a caller's style does not define fall back to its modality, and those of a modality to the defaults of
+AbstractImageReconstruction, the counterparts of those of
+[`StructUtils.lower`](@ref StructUtils.lower(::AbstractPlanStyle, ::Any)): an empty table is `nothing`, vectors and
+tuples are lifted element by element with the element types of `T`, and strings are types or functions for such
+declared types. Other values are converted with `StructUtils.lift(T, source)`, which covers TOML values, symbols and
+enums.
+"""
+StructUtils.lift(style::AbstractPlanStyle, ::Type{T}, source) where {T} = StructUtils.lift(modality(style), T, source)
+StructUtils.lift(::AbstractModality, ::Type{T}, source) where {T} = (StructUtils.lift(T, source), source)
+# Resolve the ambiguities with the method of StructUtils for 0-dimensional arrays
+StructUtils.lift(style::AbstractPlanStyle, ::Type{A}, source) where {T, A <: AbstractArray{T, 0}} =
+  StructUtils.lift(modality(style), A, source)
+StructUtils.lift(::AbstractModality, ::Type{A}, source) where {T, A <: AbstractArray{T, 0}} =
+  (StructUtils.lift(A, source), source)
+
+function StructUtils.lift(m::AbstractModality, ::Type{T}, source::AbstractDict) where {T >: Nothing}
+  isempty(source) && return nothing, source
+  S = Base.nonnothingtype(T)
+  return S === T ? (StructUtils.lift(T, source), source) : StructUtils.lift(plancontext(m).style, S, source)
 end
-
-# The value `raw` with the type of `x`
-function tagvalue(ctx::PlanContext, x, raw)
-  name = x isa Type ? "Type" : x isa Function ? "Function" : typestring(ctx, typeof(x), ctx.path)
-  table = TomlTable()
-  table["_type"] = name
-  if raw isa AbstractDict && !haskey(raw, "_type") && !haskey(raw, "_value")
-    foreach(((k, v),) -> table[k] = v, raw)
-  else
-    table["_value"] = raw
-  end
-  return table
+function StructUtils.lift(m::AbstractModality, ::Type{T}, source::AbstractVector) where {T <: AbstractVector}
+  E = something(elementbound(T), Any)
+  return E[liftelement(m, E, r) for r in source], source
 end
+StructUtils.lift(m::AbstractModality, ::Type{T}, source::AbstractVector) where {T <: Tuple} =
+  (Tuple(liftelement(m, tupleelementbound(T, i), r) for (i, r) in enumerate(source)), source)
+StructUtils.lift(m::AbstractModality, ::Type{T}, source::AbstractString) where {T <: Type} =
+  (ctx = plancontext(m); (parsetype(ctx, source, ctx.path), source))
+StructUtils.lift(m::AbstractModality, ::Type{T}, source::AbstractString) where {T <: Function} =
+  (ctx = plancontext(m); (parsefunction(ctx, source, ctx.path), source))
 
-# Concrete type of a value read for the declared type `D` from `raw` without a saved type, or `nothing` if the file
-# must give it. Types and functions are read by name.
-function infertype(ctx::PlanContext, D, raw)
-  D isa Type || return nothing
-  D === Union{} && return nothing
-  D <: Type && return D
-  D <: Function && return D
-  isconcretetype(D) && return D
-  if raw isa AbstractDict
-    isempty(raw) && Nothing <: D && return Nothing
-    if length(raw) == 2 && haskey(raw, "size") && haskey(raw, "data") && raw["size"] isa AbstractVector
-      E = elementbound(D)
-      if !isnothing(E) && isconcretetype(E)
-        A = Array{E, length(raw["size"])}
-        A <: D && return A
-      end
-    end
-    B = boundtype(D)
-    return !isnothing(B) && isconcretetype(B) && !(B <: AbstractArray) ? B : nothing
-  end
-  raw isa TOML_NATIVE && typeof(raw) <: D && return typeof(raw)
-  raw isa AbstractVector || return nothing
-  if D <: Tuple
-    types = Any[]
-    for (i, r) in enumerate(raw)
-      t = elementtype(ctx, tupleelementbound(D, i), r)
-      isnothing(t) && return nothing
-      push!(types, t)
-    end
-    T = Tuple{types...}
-    return T <: D ? T : nothing
-  end
-  E = elementbound(D)
-  isnothing(E) && return nothing
-  # With an abstract element bound: the type of native elements if they share one, else the bound
-  if !(isconcretetype(E) || (E isa Type && E <: Type)) && !isempty(raw) && all(r -> r isa TOML_NATIVE, raw)
-    types = unique!(Any[elementtype(ctx, E, r) for r in raw])
-    length(types) == 1 && !isnothing(types[1]) && (E = types[1])
-  end
-  V = Vector{E}
-  return V <: D ? V : nothing
-end
+liftelement(m::AbstractModality, E, raw) = first(StructUtils.lift(plancontext(m).style, E, raw))
 
-# The type `D` with its type parameters set to their upper bounds, or `nothing`
-function boundtype(D)
-  D isa UnionAll || return nothing
-  T = D
-  try
-    while T isa UnionAll
-      T = T{T.var.ub}
-    end
-  catch
-    return nothing
-  end
-  return T
-end
-
-# Type of an element: its saved type, or the type inferred from its declared type
-function elementtype(ctx::PlanContext, E, raw)
-  if raw isa AbstractDict && haskey(raw, "_type")
-    raw isa TomlTable && raw.section && return nothing
-    name = raw["_type"]
-    name isa String || return nothing
-    (name == "Type" || name == "Function") && return nothing
-    T = try
-      parsetype(ctx, name, ctx.path)
-    catch
-      return nothing
-    end
-    return T <: E ? T : nothing
-  end
-  return infertype(ctx, E, raw)
-end
-
+# Declared type of entry `i` of the tuple type `D`
 function tupleelementbound(D, i::Int)
   u = Base.unwrap_unionall(D)
   (u isa DataType && u.name === Tuple.name) || return Any
@@ -414,150 +326,52 @@ function tupleelementbound(D, i::Int)
   return p isa TypeVar ? p.ub : p
 end
 
-########################################################################################################################
-# Lowering values
-########################################################################################################################
+const TOML_NATIVE = Union{Bool, Int64, Float64, String}
 
-"""
-    StructUtils.lower(style::AbstractPlanStyle, x)
-
-Lower the value `x` for a plan file with `style`. Methods that a caller's style does not define fall back to its
-modality, and those of a modality to the defaults of AbstractImageReconstruction: numbers, strings, symbols, enums,
-types and functions with a name, ranges, tuples, named tuples, `nothing`, arrays, parameters and algorithms, and structs
-of the registered modules. A method returns strings, numbers, booleans, vectors and dictionaries with string keys, or
-values that are lowered again.
-"""
-StructUtils.lower(style::AbstractPlanStyle, x) = StructUtils.lower(modality(style), x)
-StructUtils.lower(m::AbstractModality, x) = defaultlower(plancontext(m), x)
-
-# Lowered value of `x` for a property or field of declared type `D`, with its type if `D` does not determine it
-function lowervalue(ctx::PlanContext, x, D)
-  raw = lowerraw(ctx, x)
-  return needstag(ctx, D, x, raw) ? tagvalue(ctx, x, raw) : raw
-end
-
-function lowerraw(ctx::PlanContext, x)
-  x isa RecoPlan && return lowerplan(ctx, x)
-  x isa PlanTarget && return lowerplan(ctx, toPlan(x))
+# TOML value of `x` for the property at `ctx.path`
+function lowervalue(ctx::PlanContext, x)
   ismissing(x) && throw(cannotsave(ctx.path, "`missing` cannot be saved as part of a value"))
-  raw = with(() -> StructUtils.lower(ctx.style, x), PLANCONTEXT => ctx)
-  raw === x && !(x isa TOML_NATIVE) && return defaultlower(ctx, x)
+  raw = try
+    with(() -> StructUtils.lower(ctx.style, x), PLANCONTEXT => ctx)
+  catch err
+    err isa ArgumentError && rethrow()
+    throw(cannotsave(ctx.path, sprint(showerror, err)))
+  end
+  if raw === x && !(x isa TOML_NATIVE)
+    T = nameof(typeof(x))
+    throw(cannotsave(ctx.path, "a value of type $(typeof(x)) cannot be saved; define " *
+                               "`StructUtils.lower(::$(typeof(ctx.modality)), x::$T)` and " *
+                               "`StructUtils.lift(::$(typeof(ctx.modality)), ::Type{<:$T}, source)`"))
+  end
   return tomlvalue(ctx, raw)
 end
 
-# A lowered value as TOML: the result of a `lower` method may contain values that are lowered again
+# A lowered value as TOML: entries of tables and arrays that are no TOML values are lowered again
 tomlvalue(ctx::PlanContext, raw::TOML_NATIVE) = raw
-tomlvalue(ctx::PlanContext, raw::TomlTable) = raw
-tomlvalue(ctx::PlanContext, raw::AbstractString) = String(raw)
-# Entries of a `Dict` are written sorted by key, those of other dictionaries in their order
-function tomlvalue(ctx::PlanContext, raw::AbstractDict)
-  table = TomlTable()
-  entries = [string(k) => v for (k, v) in raw]
-  raw isa Dict && sort!(entries; by = first)
-  for (k, v) in entries
-    table[k] = tomlvalue(ctx, v)
-  end
-  return table
-end
+tomlvalue(ctx::PlanContext, raw::AbstractDict) = TomlTable(string(k) => tomlvalue(ctx, v) for (k, v) in raw)
 tomlvalue(ctx::PlanContext, raw::Vector) = Any[tomlvalue(ctx, v) for v in raw]
-tomlvalue(ctx::PlanContext, raw) = lowerraw(ctx, raw)
+tomlvalue(ctx::PlanContext, raw) = lowervalue(ctx, raw)
 
-function defaultlower(ctx::PlanContext, x)
-  path = ctx.path
-  if x isa Nothing
-    return TomlTable()
-  elseif x isa Bool
-    return x
-  elseif x isa Integer
-    return try
-      Int64(x)
-    catch
-      throw(cannotsave(path, "the integer $x does not fit into a 64-bit integer of TOML"))
-    end
-  elseif x isa Union{Float16, Float32, Float64}
-    return Float64(x)
-  elseif x isa Rational
-    table = TomlTable()
-    table["num"] = lowervalue(ctx, numerator(x), typeof(numerator(x)))
-    table["den"] = lowervalue(ctx, denominator(x), typeof(denominator(x)))
-    return table
-  elseif x isa Complex
-    table = TomlTable()
-    table["re"] = lowervalue(ctx, real(x), typeof(real(x)))
-    table["im"] = lowervalue(ctx, imag(x), typeof(imag(x)))
-    return table
-  elseif x isa AbstractString
-    return String(x)
-  elseif x isa Symbol
-    return string(x)
-  elseif x isa Enum
-    return string(Symbol(x))
-  elseif x isa Type
-    return typestring(ctx, x, path)
-  elseif x isa Function
-    return functionstring(ctx, x, path)
-  elseif x isa AbstractRange
-    return lowerrange(ctx, x)
-  elseif x isa Tuple
-    return Any[lowervalue(ctx, x[i], fieldtype(typeof(x), i)) for i in 1:length(x)]
-  elseif x isa NamedTuple
-    table = TomlTable()
-    for (i, k) in enumerate(keys(x))
-      table[string(k)] = lowervalue(ctx, x[i], fieldtype(typeof(x), i))
-    end
-    return table
-  elseif x isa Array
-    for i in eachindex(x)
-      isassigned(x, i) || throw(cannotsave(path, "the array has undefined entries"))
-    end
-    data = Any[lowervalue(ctx, x[i], eltype(x)) for i in eachindex(x)]
-    ndims(x) == 1 && return data
-    table = TomlTable()
-    table["size"] = Any[size(x)...]
-    table["data"] = data
-    return table
-  elseif x isa AbstractArray
-    throw(cannotsave(path, "an array of type $(typeof(x)) cannot be saved; save an `Array` or define " *
-                           "`StructUtils.lower(::$(typeof(ctx.modality)), x::$(nameof(typeof(x))))`"))
-  elseif isstructtype(typeof(x)) && !isbasemodule(parentmodule(typeof(x))) &&
-         !isnothing(registeredpath(ctx, parentmodule(typeof(x))))
-    T = typeof(x)
-    table = TomlTable()
-    for i in 1:fieldcount(T)
-      isdefined(x, i) || throw(cannotsave(path, "field `$(fieldname(T, i))` of the $(nameof(T)) is undefined"))
-      table[string(fieldname(T, i))] = lowervalue(ctx, getfield(x, i), fieldtype(T, i))
-    end
-    return table
+# Value of declared type `D` read from `raw` for the property at `ctx.path`
+function liftvalue(ctx::PlanContext, D, raw)
+  result = try
+    with(() -> StructUtils.lift(ctx.style, D, raw), PLANCONTEXT => ctx)
+  catch err
+    err isa PlanError && rethrow()
+    throw(PlanError(ctx.path, err))
   end
-  T = typeof(x)
-  reason = isbasemodule(parentmodule(T)) || !isstructtype(T) ? "" :
-    "; " * notregistered(ctx, "the type `$(nameof(T))`", parentmodule(T))
-  throw(cannotsave(path, "a value of type $T cannot be saved$reason; define " *
-                         "`StructUtils.lower(::$(typeof(ctx.modality)), x::$(nameof(T)))` and `StructUtils.lift`"))
-end
-
-function lowerrange(ctx::PlanContext, x::AbstractRange)
-  E = eltype(x)
-  table = TomlTable()
-  if x isa AbstractUnitRange
-    table["start"] = lowervalue(ctx, first(x), E)
-    table["stop"] = lowervalue(ctx, last(x), E)
-  elseif x isa OrdinalRange
-    table["start"] = lowervalue(ctx, first(x), E)
-    table["step"] = lowervalue(ctx, step(x), typeof(step(x)))
-    table["stop"] = lowervalue(ctx, last(x), E)
-  else
-    table["start"] = lowervalue(ctx, first(x), E)
-    table["stop"] = lowervalue(ctx, last(x), E)
-    table["length"] = length(x)
+  if !(result isa Tuple && length(result) == 2)
+    throw(PlanError(ctx.path, "`StructUtils.lift(::$(typeof(ctx.style)), ::Type{$D}, source)` returned no tuple " *
+                              "of the value and a state"))
   end
-  return table
+  value = first(result)
+  value isa D || throw(PlanError(ctx.path, "the value read for type $D is of type $(typeof(value))"))
+  return value
 end
 
 # Table of a plan: its type, its set values and its links
 function lowerplan(ctx::PlanContext, plan::RecoPlan{T}) where {T}
-  table = TomlTable(; section = true)
-  table["_type"] = typestring(ctx, T, ctx.path)
+  table = TomlTable("_type" => typestring(ctx, T, ctx.path))
   links = TomlTable()
   for name in propertynames(plan)
     prop = properties(plan)[name]
@@ -566,17 +380,14 @@ function lowerplan(ctx::PlanContext, plan::RecoPlan{T}) where {T}
     if set isa RecoPlan
       table[string(name)] = lowerplan(at(ctx, path), set)
     elseif containsplans(set)
-      E = something(elementbound(type(plan, name)), Any)
       table[string(name)] = Any[v isa RecoPlan ? lowerplan(at(ctx, joinpathindex(path, i)), v) :
-                                lowervalue(at(ctx, path), v, E) for (i, v) in enumerate(set)]
+                                lowervalue(at(ctx, path), v) for (i, v) in enumerate(set)]
     elseif !ismissing(set)
-      table[string(name)] = lowervalue(at(ctx, path), set, type(plan, name))
+      table[string(name)] = lowervalue(at(ctx, path), set)
     end
     if !isnothing(prop.link)
-      link = TomlTable()
-      link["fn"] = functionstring(ctx, prop.link.fn, path)
-      link["sources"] = Any[sourcestring(s) for s in prop.link.sources]
-      links[string(name)] = link
+      links[string(name)] = TomlTable("fn" => functionstring(ctx, prop.link.fn, path),
+                                      "sources" => Any[sourcestring(s) for s in prop.link.sources])
     end
   end
   isempty(links) || (table["_links"] = links)
@@ -603,222 +414,6 @@ function parsesource(s::AbstractString, path::AbstractString)
   return SourcePath(up, down)
 end
 
-########################################################################################################################
-# Lifting values
-########################################################################################################################
-
-"""
-    StructUtils.lift(style::AbstractPlanStyle, ::Type{T}, source)
-
-Lift the value of type `T` from the parsed TOML `source` of a plan file with `style`, and return the value and a
-state, as `StructUtils.lift` does: `(value, source)`. `T` is the declared type of the property, or the type saved with
-the value. Methods that a caller's style does not define fall back to its modality, and those of a modality to the
-defaults of AbstractImageReconstruction, see [`StructUtils.lower`](@ref StructUtils.lower(::AbstractPlanStyle, ::Any)).
-"""
-StructUtils.lift(style::AbstractPlanStyle, ::Type{T}, source) where {T} = StructUtils.lift(modality(style), T, source)
-StructUtils.lift(m::AbstractModality, ::Type{T}, source) where {T} = (defaultlift(plancontext(m), T, source), source)
-StructUtils.lift(style::AbstractPlanStyle, ::Type{A}, source) where {T, A <: AbstractArray{T, 0}} =
-  StructUtils.lift(modality(style), A, source)
-StructUtils.lift(m::AbstractModality, ::Type{A}, source) where {T, A <: AbstractArray{T, 0}} =
-  (defaultlift(plancontext(m), A, source), source)
-
-describe(raw::AbstractDict) = "a table"
-describe(raw::AbstractVector) = "an array"
-describe(raw::AbstractString) = "the string \"$raw\""
-describe(raw) = "the value $(repr(raw))"
-
-# Type of a value and the TOML it is read from: the saved type or the type the declared type determines
-function valuetype(ctx::PlanContext, D, raw)
-  path = ctx.path
-  if raw isa AbstractDict && haskey(raw, "_type")
-    name = raw["_type"]
-    name isa String || throw(PlanError(path, "`_type` is not a string"))
-    T = name == "Type" ? Type : name == "Function" ? Function : parsetype(ctx, name, path)
-    if D isa Type && typeintersect(T, D) === Union{}
-      throw(PlanError(path, "a value of type $T does not fit the declared type $D"))
-    end
-    T isa Type && T <: PlanTarget && return T, raw
-    if length(raw) == 2 && haskey(raw, "_value")
-      return T, raw["_value"]
-    end
-    payload = Dict{String, Any}(k => v for (k, v) in raw if k != "_type")
-    return T, payload
-  end
-  T = infertype(ctx, D, raw)
-  if isnothing(T)
-    throw(PlanError(path, "the declared type $D does not determine the type of $(describe(raw)), and the file " *
-                          "gives no `_type`"))
-  end
-  return T, raw
-end
-
-# Value of a property or field of declared type `D` read from `raw`. In a plan, plans stay plans; in other values,
-# they are built.
-function liftvalue(ctx::PlanContext, D, raw; inplan::Bool = false)
-  T, payload = valuetype(ctx, D, raw)
-  if T isa Type && T <: PlanTarget
-    inplan && return makeplan(ctx, raw)
-    # A plan in another value is built at once, with its links
-    sub = PlanContext(ctx.style, ctx.modality, ctx.modules, ctx.path, Any[])
-    return build(setlinks!(sub, makeplan(sub, raw)))
-  end
-  result = try
-    with(() -> StructUtils.lift(ctx.style, T, payload), PLANCONTEXT => ctx)
-  catch err
-    err isa PlanError && rethrow()
-    throw(PlanError(ctx.path, err))
-  end
-  if !(result isa Tuple && length(result) == 2)
-    throw(PlanError(ctx.path, "`StructUtils.lift(::$(typeof(ctx.style)), ::Type{$T}, source)` returned no tuple " *
-                              "of the value and a state"))
-  end
-  value = first(result)
-  value isa T || throw(PlanError(ctx.path, "the value read for type $T is of type $(typeof(value))"))
-  return value
-end
-
-function defaultlift(ctx::PlanContext, ::Type{T}, raw) where {T}
-  path = ctx.path
-  wrong(expected) = PlanError(path, "expected $expected for a value of type $T, found $(describe(raw))")
-  if T === Nothing
-    raw isa AbstractDict && isempty(raw) && return nothing
-    throw(wrong("an empty table"))
-  elseif T <: Type
-    raw isa AbstractString || throw(wrong("a type name"))
-    return parsetype(ctx, raw, path)
-  elseif T <: Function
-    raw isa AbstractString || throw(wrong("a function name"))
-    return parsefunction(ctx, raw, path)
-  elseif T === Bool
-    raw isa Bool || throw(wrong("a boolean"))
-    return raw
-  elseif T <: Integer
-    (raw isa Integer && !(raw isa Bool)) || throw(wrong("an integer"))
-    return try
-      convert(T, raw)
-    catch
-      throw(PlanError(path, "the integer $raw does not fit into type $T"))
-    end
-  elseif T <: AbstractFloat
-    (raw isa Real && !(raw isa Bool)) || throw(wrong("a number"))
-    return convert(T, raw)
-  elseif T <: Rational
-    (raw isa AbstractDict && haskey(raw, "num") && haskey(raw, "den") && length(raw) == 2) ||
-      throw(wrong("a table with `num` and `den`"))
-    R = isconcretetype(T) ? T.parameters[1] : Int64
-    den = liftvalue(ctx, R, raw["den"])
-    iszero(den) && throw(PlanError(path, "the denominator of a rational is zero"))
-    return T(liftvalue(ctx, R, raw["num"]), den)
-  elseif T <: Complex
-    (raw isa AbstractDict && haskey(raw, "re") && haskey(raw, "im") && length(raw) == 2) ||
-      throw(wrong("a table with `re` and `im`"))
-    R = isconcretetype(T) ? T.parameters[1] : Float64
-    return T(liftvalue(ctx, R, raw["re"]), liftvalue(ctx, R, raw["im"]))
-  elseif T <: AbstractString
-    raw isa AbstractString || throw(wrong("a string"))
-    return convert(T, raw)
-  elseif T === Symbol
-    raw isa AbstractString || throw(wrong("a string"))
-    return Symbol(raw)
-  elseif T <: Enum
-    raw isa AbstractString || throw(wrong("the name of a value"))
-    for (k, v) in Base.Enums.namemap(T)
-      v === Symbol(raw) && return T(k)
-    end
-    throw(PlanError(path, "`$raw` is not a value of $T; values: " *
-                          join(map(v -> "`$v`", collect(values(Base.Enums.namemap(T)))), ", ")))
-  elseif T <: AbstractRange
-    return liftrange(ctx, T, raw)
-  elseif T <: Tuple
-    raw isa AbstractVector || throw(wrong("an array"))
-    isconcretetype(T) || throw(PlanError(path, "cannot read a value of the abstract type $T"))
-    length(raw) == fieldcount(T) || throw(wrong("an array of $(fieldcount(T)) entries"))
-    return T(Tuple(liftvalue(ctx, fieldtype(T, i), raw[i]) for i in 1:fieldcount(T)))
-  elseif T <: NamedTuple
-    raw isa AbstractDict || throw(wrong("a table"))
-    isconcretetype(T) || throw(PlanError(path, "cannot read a value of the abstract type $T"))
-    names = fieldnames(T)
-    Set(keys(raw)) == Set(map(string, names)) ||
-      throw(wrong("a table with the keys " * join(map(n -> "`$n`", names), ", ")))
-    return T(Tuple(liftvalue(ctx, fieldtype(T, i), raw[string(n)]) for (i, n) in enumerate(names)))
-  elseif T <: Array
-    isconcretetype(T) || throw(PlanError(path, "cannot read a value of the abstract type $T"))
-    E = eltype(T)
-    if ndims(T) == 1
-      raw isa AbstractVector || throw(wrong("an array"))
-      result = Vector{E}(undef, length(raw))
-      for (i, r) in enumerate(raw)
-        result[i] = liftvalue(ctx, E, r)
-      end
-      return result
-    end
-    (raw isa AbstractDict && haskey(raw, "size") && haskey(raw, "data") && raw["size"] isa AbstractVector &&
-     raw["data"] isa AbstractVector) || throw(wrong("a table with `size` and `data`"))
-    dims = Tuple(Int.(raw["size"]))
-    length(dims) == ndims(T) || throw(wrong("an array with $(ndims(T)) dimensions"))
-    prod(dims) == length(raw["data"]) || throw(PlanError(path, "the data of the array do not fit its size $dims"))
-    result = Array{E}(undef, dims...)
-    for (i, r) in enumerate(raw["data"])
-      result[i] = liftvalue(ctx, E, r)
-    end
-    return result
-  elseif T <: PlanTarget
-    raw isa AbstractDict || throw(wrong("a table"))
-    sub = PlanContext(ctx.style, ctx.modality, ctx.modules, path, Any[])
-    return build(setlinks!(sub, makeplan(sub, raw)))
-  elseif isconcretetype(T) && isstructtype(T) && !isbasemodule(parentmodule(T)) &&
-         !isnothing(registeredpath(ctx, parentmodule(T)))
-    raw isa AbstractDict || throw(wrong("a table"))
-    names = fieldnames(T)
-    for k in keys(raw)
-      k in map(string, names) || throw(PlanError(path, "`$k` is not a field of $T; fields: " *
-                                                       join(map(n -> "`$n`", names), ", ")))
-    end
-    args = map(enumerate(names)) do (i, n)
-      haskey(raw, string(n)) || throw(PlanError(path, "field `$n` of $T is missing"))
-      liftvalue(ctx, fieldtype(T, i), raw[string(n)])
-    end
-    return construct(ctx, T, args)
-  end
-  throw(PlanError(path, "cannot read a value of type $T; define " *
-                        "`StructUtils.lift(::$(typeof(ctx.modality)), ::Type{$(nameof(T))}, source)`"))
-end
-
-# A struct from its fields in order: with the concrete type, else with the type without parameters
-function construct(ctx::PlanContext, ::Type{T}, args) where {T}
-  value = try
-    T(args...)
-  catch err
-    err isa MethodError || throw(PlanError(ctx.path, err))
-    try
-      Base.unwrap_unionall(T).name.wrapper(args...)
-    catch err
-      throw(PlanError(ctx.path, err))
-    end
-  end
-  value isa T || throw(PlanError(ctx.path, "the constructor of $T returned a value of type $(typeof(value))"))
-  return value
-end
-
-function liftrange(ctx::PlanContext, ::Type{T}, raw) where {T}
-  path = ctx.path
-  isconcretetype(T) || throw(PlanError(path, "cannot read a value of the abstract type $T"))
-  raw isa AbstractDict || throw(PlanError(path, "expected a table for a range of type $T, found $(describe(raw))"))
-  E = eltype(T)
-  entry(name, D) = haskey(raw, name) ? liftvalue(ctx, D, raw[name]) :
-    throw(PlanError(path, "`$name` of the range of type $T is missing"))
-  if T <: Base.OneTo
-    isone(entry("start", E)) || throw(PlanError(path, "a range of type $T starts at 1"))
-    return T(entry("stop", E))
-  elseif T <: AbstractUnitRange
-    return T(entry("start", E), entry("stop", E))
-  elseif T <: OrdinalRange
-    return T(entry("start", E), entry("step", fieldtype(T, :step)), entry("stop", E))
-  elseif T <: LinRange
-    return T(entry("start", E), entry("stop", E), entry("length", Int))
-  end
-  return convert(T, range(entry("start", E), entry("stop", E); length = entry("length", Int)))
-end
 
 ########################################################################################################################
 # Plans
@@ -827,7 +422,7 @@ end
 # Plan of a table of a file; links are collected and set once the tree is complete
 function makeplan(ctx::PlanContext, dict)
   path = ctx.path
-  dict isa AbstractDict || throw(PlanError(path, "expected a table for a plan, found $(describe(dict))"))
+  dict isa AbstractDict || throw(PlanError(path, "expected a table for a plan"))
   haskey(dict, "_type") || throw(PlanError(path, "the plan has no `_type`"))
   name = dict["_type"]
   name isa String || throw(PlanError(path, "`_type` is not a string"))
@@ -871,21 +466,25 @@ function makeplan(ctx::PlanContext, dict)
   return plan
 end
 
+# Value of a property: a plan, a vector with plans, or a value
 function readproperty(ctx::PlanContext, plan::RecoPlan, name::Symbol, raw)
   D = type(plan, name)
-  if raw isa AbstractVector && any(isplantable(ctx), raw)
-    E = something(elementbound(D), Any)
-    return [isplantable(ctx)(r) ? makeplan(at(ctx, joinpathindex(ctx.path, i)), r) :
-            liftvalue(ctx, E, r; inplan = true) for (i, r) in enumerate(raw)]
+  isplantable(ctx, D, raw) && return makeplan(ctx, raw)
+  E = something(elementbound(D), Any)
+  if raw isa AbstractVector && any(r -> isplantable(ctx, E, r), raw)
+    return [isplantable(ctx, E, r) ? makeplan(at(ctx, joinpathindex(ctx.path, i)), r) : liftvalue(ctx, E, r)
+            for (i, r) in enumerate(raw)]
   end
-  return liftvalue(ctx, D, raw; inplan = true)
+  return liftvalue(ctx, D, raw)
 end
 
-isplantable(ctx::PlanContext) = raw -> raw isa AbstractDict && haskey(raw, "_type") && raw["_type"] isa String &&
-  raw["_type"] != "Type" && raw["_type"] != "Function" && planname(ctx, raw["_type"])
-function planname(ctx::PlanContext, name::AbstractString)
+# Whether `raw` is the table of a plan for a property of declared type `D`
+function isplantable(ctx::PlanContext, D, raw)
+  (raw isa AbstractDict && haskey(raw, "_type") && typeintersect(D, PlanTarget) !== Union{}) || return false
+  # A plan is expected: `makeplan` reports an invalid type
+  D <: PlanTarget && return true
   T = try
-    parsetype(ctx, name, ctx.path)
+    parsetype(ctx, raw["_type"], ctx.path)
   catch
     return false
   end
@@ -931,19 +530,10 @@ end
 function plantable(plan::RecoPlan, style::AbstractPlanStyle)
   ctx = PlanContext(style)
   m = ctx.modality
-  table = TomlTable(; section = true)
-  table["modality"] = modalityname(m)
-  table["format"] = formatversion(m)
-  table["syntax"] = SYNTAX
+  table = TomlTable("modality" => modalityname(m), "format" => formatversion(m), "syntax" => SYNTAX)
   store = cachestore(plan)
   sizes = lock(() -> copy(store.sizes), store.lock)
-  if !isempty(sizes)
-    caches = TomlTable(; section = true)
-    for name in sort!(collect(keys(sizes)); by = string)
-      caches[string(name)] = sizes[name]
-    end
-    table["caches"] = caches
-  end
+  isempty(sizes) || (table["caches"] = TomlTable(string(k) => v for (k, v) in sizes))
   table["plan"] = with(() -> lowerplan(ctx, plan), PLANCONTEXT => ctx)
   return table
 end
@@ -962,10 +552,13 @@ syntax = 1          # of AbstractImageReconstruction
 [plan]
 _type = "OurRadonReco.DirectRadonAlgorithm"
 
-[plan.pre]
-_type = "OurRadonReco.RadonPreprocessingParameters"
-frames = [1, 2, 3]
-_links.numAverages = { fn = "OurRadonReco.framecount", sources = ["frames"] }
+    [plan.pre]
+    _type = "OurRadonReco.RadonPreprocessingParameters"
+    frames = [1, 2, 3]
+
+        [plan.pre._links.numAverages]
+        fn = "OurRadonReco.framecount"
+        sources = ["frames"]
 ```
 
 - Plans are tables with their type under `_type`: the module path from a registered module and the name, see
@@ -974,11 +567,10 @@ _links.numAverages = { fn = "OurRadonReco.framecount", sources = ["frames"] }
   of its function, which must be a named function of a registered module (functions of `Base` only if `Base` is
   registered), and the paths of its sources relative to the plan (`^` for the parent: `"^.sf"`).
 - The sizes set with [`cachesize!`](@ref) on the plan store are saved in the table `caches`.
-- Values are saved with `StructUtils.lower` and the style, see [`AbstractPlanStyle`](@ref). If the declared type of
-  the property does not determine the type of the value, the type is saved with it.
+- Values are saved with [`StructUtils.lower`](@ref StructUtils.lower(::AbstractPlanStyle, ::Any)) and the style.
 
-A value that cannot be saved, such as an operator, a closure or an array of a device type, is an `ArgumentError` that
-names the property. Nothing is written to a file then. Return `nothing`.
+A value without a `lower` method, such as an operator, a closure or an array of a device type, is an `ArgumentError`
+that names the property. Nothing is written to a file then. Return `nothing`.
 """
 function savePlan(file::AbstractString, plan::RecoPlan, style::AbstractPlanStyle = planmodality(plan))
   text = sprint(io -> savePlan(io, plan, style))
@@ -986,7 +578,8 @@ function savePlan(file::AbstractString, plan::RecoPlan, style::AbstractPlanStyle
   return nothing
 end
 function savePlan(io::IO, plan::RecoPlan, style::AbstractPlanStyle = planmodality(plan))
-  printtoml(io, plantable(plan, style))
+  # Sorted so that the header comes first, then the values of each table, `_type` first
+  TOML.print(io, plantable(plan, style); sorted = true, by = k -> (!(k in ("modality", "_type")), k))
   return nothing
 end
 
@@ -996,8 +589,7 @@ end
 Load a plan from a TOML file written by [`savePlan`](@ref) for the modality of `style`. Types and functions are
 looked up in the modules of the registry of the modality and their submodules, exported or not; types also in Julia's
 `Base` and `Core`. No code is loaded from a file, and functions of links and function values come from the registered
-modules only, since links are computed while loading. Structs are built with their constructors only if their module
-is registered. Values are read as the declared type of their property, or as the type saved with them, with
+modules only, since links are computed while loading. Values are read as the declared type of their property with
 `StructUtils.lift` and the style.
 
 The header is checked first. A file of an older format of the modality is changed with
@@ -1122,131 +714,4 @@ function renameproperty!(dict::AbstractDict, type::AbstractString, (old, new)::P
     links isa AbstractDict && haskey(links, old) && (links[new] = pop!(links, old))
   end
   return dict
-end
-
-########################################################################################################################
-# TOML writer
-########################################################################################################################
-
-issection(v) = v isa TomlTable && v.section
-isarrayofsections(v) = v isa AbstractVector && !isempty(v) && all(issection, v)
-
-function printtoml(io::IO, table::TomlTable)
-  printentries(io, table, String[])
-  return nothing
-end
-
-function printentries(io::IO, table::AbstractDict, keys::Vector{String})
-  deferred = Pair{String, Any}[]
-  for (k, v) in table
-    if issection(v) || isarrayofsections(v)
-      push!(deferred, k => v)
-    elseif k == "_links" && v isa AbstractDict
-      for (name, link) in v
-        printkey(io, k)
-        print(io, ".")
-        printkey(io, name)
-        print(io, " = ")
-        printinline(io, link)
-        println(io)
-      end
-    else
-      printkey(io, k)
-      print(io, " = ")
-      printinline(io, v)
-      println(io)
-    end
-  end
-  for (k, v) in deferred
-    sub = [keys; k]
-    if issection(v)
-      println(io)
-      print(io, "[")
-      printkeys(io, sub)
-      println(io, "]")
-      printentries(io, v, sub)
-    else
-      for t in v
-        println(io)
-        print(io, "[[")
-        printkeys(io, sub)
-        println(io, "]]")
-        printentries(io, t, sub)
-      end
-    end
-  end
-  return nothing
-end
-
-function printkeys(io::IO, keys::Vector{String})
-  for (i, k) in enumerate(keys)
-    i > 1 && print(io, ".")
-    printkey(io, k)
-  end
-end
-
-isbarekey(k::AbstractString) =
-  !isempty(k) && all(c -> isascii(c) && (isletter(c) || isdigit(c) || c == '_' || c == '-'), k)
-printkey(io::IO, k::AbstractString) = isbarekey(k) ? print(io, k) : printstring(io, k)
-
-function printstring(io::IO, s::AbstractString)
-  print(io, '"')
-  for c in s
-    if c == '"'
-      print(io, "\\\"")
-    elseif c == '\\'
-      print(io, "\\\\")
-    elseif c == '\n'
-      print(io, "\\n")
-    elseif c == '\t'
-      print(io, "\\t")
-    elseif c == '\r'
-      print(io, "\\r")
-    elseif c == '\b'
-      print(io, "\\b")
-    elseif c == '\f'
-      print(io, "\\f")
-    elseif iscntrl(c)
-      print(io, "\\u", string(UInt32(c); base = 16, pad = 4))
-    else
-      print(io, c)
-    end
-  end
-  print(io, '"')
-end
-
-printinline(io::IO, v::AbstractString) = printstring(io, v)
-printinline(io::IO, v::Bool) = print(io, v ? "true" : "false")
-printinline(io::IO, v::Integer) = print(io, Int64(v))
-function printinline(io::IO, v::AbstractFloat)
-  v = Float64(v)
-  if isnan(v)
-    print(io, "nan")
-  elseif isinf(v)
-    print(io, v > 0 ? "inf" : "-inf")
-  else
-    print(io, v)
-  end
-end
-function printinline(io::IO, v::AbstractVector)
-  print(io, "[")
-  for (i, x) in enumerate(v)
-    i > 1 && print(io, ", ")
-    printinline(io, x)
-  end
-  print(io, "]")
-end
-function printinline(io::IO, v::AbstractDict)
-  if isempty(v)
-    print(io, "{}")
-    return
-  end
-  print(io, "{ ")
-  for (i, (k, x)) in enumerate(v)
-    i > 1 && print(io, ", ")
-    printkey(io, k)
-    print(io, " = ")
-    printinline(io, x)
-  end
-  print(io, " }")
 end

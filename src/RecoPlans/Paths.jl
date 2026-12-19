@@ -125,29 +125,15 @@ end
     fielddoc(plan::RecoPlan, path)
 
 Return the docstring of the field at `path` from `plan` (see [`getpath`](@ref)) as a string, or `nothing` if the field
-has none. `@parameter`, `@chain` and `@reconstruction` keep docstrings of fields.
+has none. `@parameter`, `@chain` and `@reconstruction` record docstrings of fields.
 """
 function fielddoc(plan::RecoPlan, path)
   holder, name = lastproperty(plan, parsepath(path))
-  return fielddoc(typeof(holder).parameters[1], name)
+  docs = fielddocs(typeof(holder).parameters[1])
+  return haskey(docs, name) ? string(docs[name]) : nothing
 end
-# Docstrings of the fields of `T` recorded by the macros, or `nothing`
-fielddocs(::Type) = nothing
-
-function fielddoc(T::Type, name::Symbol)
-  docs = fielddocs(T)
-  !isnothing(docs) && haskey(docs, name) && return string(docs[name])
-  binding = Base.Docs.Binding(parentmodule(T), nameof(T))
-  meta = Base.Docs.meta(parentmodule(T))
-  haskey(meta, binding) || return nothing
-  for docstr in values(meta[binding].docs)
-    fields = get(docstr.data, :fields, nothing)
-    if fields isa AbstractDict && haskey(fields, name)
-      return string(fields[name])
-    end
-  end
-  return nothing
-end
+# Docstrings of the fields of `T` recorded by the macros
+fielddocs(::Type) = (;)
 
 """
     fielddefaults(::Type{T})
@@ -174,7 +160,7 @@ end
 # All names, similar ones first
 function rankednames(name::Symbol, names)
   similar = similarnames(name, names)
-  return vcat(similar, Symbol[n for n in unique(names) if !(n in similar)])
+  return [similar; setdiff(names, similar)]
 end
 
 function editdistance(a::AbstractString, b::AbstractString)

@@ -40,9 +40,9 @@ call of the function and all arguments. Keys are compared with `isequal`. Each v
 1. Its origin: an array that a cache of the same store computed, also inside tuples, named tuples and struct fields of
    a result up to a depth of 3, enters with the key of that result. The array itself is not read. A copy, view or other
    derived array has no origin. An input array that a result returns keeps its own key entry and gets no origin.
-   [`empty!`](@ref Base.empty!(::Union{RecoPlan, AbstractImageReconstructionAlgorithm}, ::Symbol)) and
-   [`emptycaches!`](@ref) invalidate the origins of results computed before. Origins of `:algorithm` caches are used
-   only within the same algorithm, origins of `:plan` caches in all caches of the run.
+   Arrays computed after [`empty!`](@ref Base.empty!(::Union{RecoPlan, AbstractImageReconstructionAlgorithm}, ::Symbol))
+   or [`emptycaches!`](@ref) of their store have new origins. Origins of `:algorithm` caches are used only within the
+   same algorithm, origins of `:plan` caches in all caches of the run.
 2. [`cachekey`](@ref AbstractImageReconstruction.cachekey) of the value, defined by packages.
 3. Defaults: numbers, strings, symbols, types, `nothing`, `missing` and named functions by value; tuples, named
    tuples, immutable structs, closures and parameters by their type and fields; algorithms by their type and visible

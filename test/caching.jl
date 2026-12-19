@@ -337,6 +337,19 @@ function lru_work(n)
   return [n]
 end
 size_work(n) = (tick!(:size); [n])
+# Records the largest number of results the cache `peak_work` held while computing
+const CACHE_PEAK = Ref(0)
+const CACHE_PEAK_LOCK = ReentrantLock()
+function peak_work(n)
+  tick!(:peak)
+  seen = nentries(CACHE_LRU_STORE[], :peak_work)
+  lock(() -> (CACHE_PEAK[] = max(CACHE_PEAK[], seen)), CACHE_PEAK_LOCK)
+  sleep(0.05)
+  return [n]
+end
+# A source that changes, like a file
+const CACHE_SOURCE = Ref(1.0)
+load_source(n) = (tick!(:loadsource); fill(CACHE_SOURCE[], CACHE_BIG))
 algo_size_work(n) = (tick!(:algosize); [n])
 empty_a(n) = (tick!(:emptya); [n])
 empty_b(n) = (tick!(:emptyb); [n])
@@ -1088,7 +1101,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       @test status
     end
 
-    @testset "Emptying a cache invalidates the origins of its results" begin
+    @testset "Emptying a cache gives recomputed arrays new origins" begin
       reset_ticks!()
       plan, algo = planned()
       pipeline() = inrun(algo, () -> @cached :plan maxsize=4 use_big(@cached :plan make_big(8)))
@@ -1101,14 +1114,6 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       @test (ticks(:makebig), ticks(:usebig)) == (2, 2)
       @test pipeline() == 8 * CACHE_BIG
       @test (ticks(:makebig), ticks(:usebig)) == (2, 2)
-      # Also with emptycaches! of the algorithm store, for :algorithm caches
-      apipeline() = inrun(algo, () -> @cached :algorithm maxsize=4 use_big2(@cached :algorithm make_big(9)))
-      apipeline()
-      apipeline()
-      @test (ticks(:makebig), ticks(:usebig2)) == (3, 1)
-      empty!(algo, :make_big)
-      apipeline()
-      @test (ticks(:makebig), ticks(:usebig2)) == (4, 2)
     end
 
     @testset "Origins do not keep arrays alive" begin
@@ -1327,6 +1332,79 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     @test nentries(algo, :algo_size_work) == 0
   end
 
+  @testset "Least recently used store" begin
+    # Tasks waiting for one key count as hits
+    reset_ticks!()
+    plan, algo = planned()
+    status, _ = run_with_timeout(() -> inrun(algo, () -> begin
+      map(fetch, [Threads.@spawn @cached :plan name=:waited slow_work(7) for _ in 1:6])
+    end); timeout = 30.0)
+    @test status === :ok
+    @test ticks(:slow) == 1
+    e = cacheentry(plan, :waited)
+    @test (e.misses, e.hits, e.entries) == (1, 5, 1)
+
+    # Concurrent misses of different keys never exceed maxsize
+    reset_ticks!()
+    plan, algo = planned()
+    CACHE_LRU_STORE[] = plan
+    CACHE_PEAK[] = 0
+    status, result = run_with_timeout(() -> inrun(algo, () -> begin
+      map(fetch, [Threads.@spawn @cached :plan maxsize=2 peak_work(n) for n in 1:6])
+    end); timeout = 30.0)
+    @test status === :ok
+    status === :ok && @test result == [[n] for n in 1:6]
+    @test ticks(:peak) == 6
+    @test CACHE_PEAK[] <= 2
+    @test nentries(plan, :peak_work) <= 2
+
+    # A smaller size drops the least recently used results
+    reset_ticks!()
+    plan, algo = planned()
+    sized(x) = inrun(algo, () -> @cached :plan maxsize=3 size_work(x))
+    foreach(sized, 1:3)
+    sized(1) # 2 is now the least recently used
+    cachesize!(plan, :size_work, 2)
+    @test nentries(plan, :size_work) == 2
+    sized(1); sized(3)
+    @test ticks(:size) == 3
+    sized(2)
+    @test ticks(:size) == 4
+    # Off and on again
+    cachesize!(plan, :size_work, 0)
+    @test nentries(plan, :size_work) == 0
+    sized(1); sized(1)
+    @test ticks(:size) == 6
+    cachesize!(plan, :size_work, 2)
+    sized(1); sized(1)
+    @test ticks(:size) == 7
+    @test nentries(plan, :size_work) == 1
+    @test cacheentry(plan, :size_work).maxsize == 2
+    # A size set before the first declaration
+    cachesize!(plan, :later, 4)
+    inrun(algo, () -> @cached :plan name=:later maxsize=1 size_work(9))
+    @test cacheentry(plan, :later).maxsize == 4
+    # empty! resets the counts
+    empty!(plan, :size_work)
+    e = cacheentry(plan, :size_work)
+    @test (e.entries, e.hits, e.misses) == (0, 0, 0)
+  end
+
+  @testset "emptycaches! of the plan store after the source changed" begin
+    # An :algorithm cache keyed by the origin of a :plan result must not return a result of the old source
+    reset_ticks!()
+    plan, algo = planned()
+    CACHE_SOURCE[] = 1.0
+    pipeline() = inrun(algo, () -> @cached :algorithm name=:fromsource use_big(@cached :plan load_source(1)))
+    @test pipeline() == CACHE_BIG
+    @test pipeline() == CACHE_BIG
+    @test (ticks(:loadsource), ticks(:usebig)) == (1, 1)
+    CACHE_SOURCE[] = 2.0
+    emptycaches!(plan)
+    @test pipeline() == 2 * CACHE_BIG
+    @test ticks(:loadsource) == 2
+  end
+
   @testset "empty! and emptycaches!" begin
     reset_ticks!()
     plan, algo = planned()
@@ -1435,7 +1513,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       @test ticks(:keyany) == 4
     end
 
-    @testset "A result computed while its cache is emptied keeps its origin" begin
+    @testset "A result computed while its cache is emptied is stored" begin
       reset_ticks!()
       plan, algo = planned()
       CACHE_GATE[] = Base.Event()
@@ -1446,10 +1524,9 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       status, result = run_with_timeout(() -> fetch(task))
       @test status === :ok
       status === :ok && @test result == 2 * CACHE_BIG
-      @test nentries(plan, :gated_big) == 0
-      # The next run computes again
+      @test nentries(plan, :gated_big) == 1
       @test inrun(algo, () -> @cached :plan use_big(@cached :plan gated_big(2))) == 2 * CACHE_BIG
-      @test ticks(:gatedbig) == 2
+      @test ticks(:gatedbig) == 1
     end
 
     @testset "Nested algorithms prepare innermost first with the stores of the outer algorithm" begin

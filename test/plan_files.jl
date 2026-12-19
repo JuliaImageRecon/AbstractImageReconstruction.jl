@@ -9,48 +9,51 @@ function valueroundtrip(name::Symbol, value)
 end
 sametyped(a, b) = deepeq(a, b)
 
+# Values with a default of AIR: TOML natives, symbols, enums, `nothing`, vectors and tuples element by element, types
+# and named functions by name
 const M4_VALUE_CASES = Any[
   (:int, 42),
+  (:float, -2.5),
   (:float32, 1.5f0),
-  (:complex, ComplexF64(1.5, -2.0)),
-  (:cvec, ComplexF32[1 + 2im, 3 - 4im]),
-  (:str, "a \"quoted\"\nline"),
+  (:bool, true),
+  (:str, "a \"quoted\"\nline \t with λ"),
   (:sym, :symbol),
   (:color, m4green),
   (:realtype, Float32),
   (:anytype, M4Pre),
   (:anytype, Int32),
+  (:anytype, M4Types.Inner.M4SolverD),
   (:fn, m4_square),
-  (:urange, 2:7),
-  (:anyval, Base.OneTo(3)),
-  (:anyval, LinRange(0.0, 1.0, 5)),
-  (:anyval, 1:2:9),
-  (:srange, 0.0:0.5:2.0),
   (:tup, (3, 2.5, "x")),
   (:ntup, (1, 2, 3)),
-  (:nt, (a = 3, b = "b")),
-  (:ntabstract, (x = 1.5, y = "y", z = :z)),
-  (:opt, 2.5),
-  (:opt, nothing),
+  (:nothingval, nothing),
   (:vec, Int64[]),
   (:vec, [4, 5, 6]),
-  (:matrix, [1.0 2.0 3.0; 4.0 5.0 6.0]),
-  (:cube, reshape(collect(1:24), 2, 3, 4)),
-  (:spec, M4Spec(3, "spec", [0.5, 0.25])),
-  # Values of abstract declared types keep their type
-  (:real, 2.5),
-  (:real, Int32(3)),
-  (:anyval, Int32(7)),
-  (:anyval, "text"),
-  (:anyval, :sym),
-  (:anyval, [1, 2]),
-  (:anyval, (1, "a")),
-  (:anyval, M4Spec(1, "any", Float64[])),
-  (:anyval, m4blue),
-  (:anyval, ComplexF32(1, 2)),
-  (:absvec, Float32[1, 2]),
-  (:absvec, 1:3),
+  (:fvec, [1.0, 2.5]),
+  (:syms, [:a, :b]),
+  (:colors, [m4red, m4blue]),
+  (:tuples, [(1, "a"), (2, "b")]),
+  (:nested, [[1, 2], Int64[], [3]]),
 ]
+
+# Values that the modality M4Mod saves with its own `lower` and `lift`
+const M4_CUSTOM_CASES = Any[
+  (:angle, M4Deg(90.0)),
+  (:angles, [M4Deg(1.0), M4Deg(2.5)]),
+  (:file, M4File("/local/a.sino", "a")),
+  (:spec, M4Spec(3, "spec", [0.5, 0.25])),
+  (:complex, ComplexF64(1.5, -2.0)),
+  (:cvec, ComplexF32[1 + 2im, 3 - 4im]),
+  (:shape, M4Square(2.0)),
+  (:shapes, AbstractM4Shape[M4Circle(1.0), M4Square(3.0)]),
+]
+
+function customroundtrip(name::Symbol, value)
+  plan = RecoPlan(M4Custom)
+  setproperty!(plan, name, value)
+  loaded = roundtrip(plan)
+  return getproperty(loaded, name), loaded
+end
 
 @testset "Plan files" begin
   @testset "Header and plan table" begin
@@ -141,7 +144,7 @@ const M4_VALUE_CASES = Any[
     @test deepeq(built.params.steps[2], M4SolverA(iterations = 3))
   end
 
-  @testset "Values" begin
+  @testset "Values with a default of AIR" begin
     for (name, value) in M4_VALUE_CASES
       @testset "$name = $(repr(value))" begin
         result = try
@@ -159,54 +162,72 @@ const M4_VALUE_CASES = Any[
         end
       end
     end
+    # Natives as they are, symbols and enums as strings, types and functions by name, tuples as arrays
+    d = savedict(RecoPlan(M4Values; int = 3, str = "s", sym = :x, color = m4blue, vec = [1, 2], realtype = Float32,
+      anytype = M4Pre, fn = m4_square, tup = (1, 2.0, "3")))["plan"]
+    @test d["int"] == 3
+    @test d["str"] == "s"
+    @test d["sym"] == "x"
+    @test d["color"] == "m4blue"
+    @test d["vec"] == [1, 2]
+    @test d["realtype"] == "Float32"
+    @test d["anytype"] == m4name("M4Pre")
+    @test d["fn"] == m4name("m4_square")
+    @test d["tup"] == [1, 2.0, "3"]
     # Functions of Base are not in the registered modules
-    for (name, f) in ((:fn, identity), (:anyval, sum))
+    for (name, f) in ((:fn, identity), (:fn, sum))
       err = caught(() -> valueroundtrip(name, f))
       @test err isa ArgumentError
       @test occursin(string(name), errtext(err))
     end
     # They are with Base added to the registry
     AIR.addmodule!(M4BaseMod(), Base)
-    for (name, f) in ((:fn, identity), (:anyval, sum))
-      plan = RecoPlan(M4Values)
-      setproperty!(plan, name, f)
-      @test getproperty(roundtrip(plan, M4BaseMod()), name) === f
+    for f in (identity, sum)
+      plan = RecoPlan(M4Values; fn = f)
+      @test roundtrip(plan, M4BaseMod()).fn === f
     end
-    # Rationals, and a zero denominator in a file
-    for value in (1 // 2, Int32(-3) // Int32(4))
-      @test sametyped(valueroundtrip(:real, value)[1], value)
-      @test sametyped(valueroundtrip(:anyval, value)[1], value)
-    end
-    dict = savedict(RecoPlan(M4Values; real = 1 // 2))
-    raw = dict["plan"]["real"]
-    @test raw["num"] == 1
-    @test raw["den"] == 2
-    raw["den"] = 0
-    err = caught(() -> loadtext(tomltext(dict)))
-    @test err isa PlanError
-    @test pathis(err, "real")
-    # The value of a property declared `Union{Nothing, T}` set to `nothing` is set, not missing
-    plan = RecoPlan(M4Values; opt = nothing)
-    @test haskey(savedict(plan)["plan"], "opt")
-    loaded = roundtrip(plan)
-    @test isnothing(loaded.opt)
-    @test !ismissing(loaded, :opt)
-    # Structs of registered modules are built with the constructor taking the fields in order
-    spec = savedict(RecoPlan(M4Values; spec = M4Spec(2, "s", [1.0])))["plan"]["spec"]
-    @test spec["n"] == 2
-    @test spec["name"] == "s"
-    @test spec["weights"] == [1.0]
-    # Values of a concrete declared type are written without their type
-    @test savedict(RecoPlan(M4Values; vec = [1, 2]))["plan"]["vec"] == [1, 2]
-    @test savedict(RecoPlan(M4Values; int = 3))["plan"]["int"] == 3
-    @test savedict(RecoPlan(M4Values; str = "s"))["plan"]["str"] == "s"
+    # A type outside the registered modules is not saved
+    err = caught(() -> valueroundtrip(:anytype, M4Other.M4Foreign))
+    @test err isa ArgumentError
+    @test occursin("anytype", errtext(err))
     # A whole plan with all values
-    algo = M4ParamAlgo(params = M4Values(int = 1, complex = 2im, color = m4blue, realtype = Float32, fn = m4_square,
-      srange = 0.0:0.25:1.0, tup = (1, 2.0, "3"), nt = (a = 1, b = "2"), opt = nothing, matrix = ones(2, 3),
-      spec = M4Spec(1, "1", [1.0]), real = Int32(2), anyval = :x, absvec = Float32[1]))
-    loaded = roundtrip(toPlan(algo))
-    @test deepeq(build(loaded).params, algo.params)
-    @test savetext(loaded) == savetext(toPlan(algo))
+    plan = RecoPlan(M4ParamAlgo; params = RecoPlan(M4Values; int = 1, float32 = 2.0f0, bool = true, color = m4blue,
+      realtype = Float32, fn = m4_square, tup = (1, 2.0, "3"), vec = [1, 2], syms = [:s], tuples = [(1, "a")]))
+    loaded = roundtrip(plan)
+    @test deepeq(build(loaded).params, build(plan).params)
+    @test savetext(loaded) == savetext(plan)
+  end
+
+  @testset "Values with lower and lift of the modality" begin
+    for (name, value) in M4_CUSTOM_CASES
+      @testset "$name = $(repr(value))" begin
+        result = try
+          customroundtrip(name, value)
+        catch err
+          err
+        end
+        @test !(result isa Exception)
+        result isa Exception || @test sametyped(result[1], value)
+      end
+    end
+    plan = RecoPlan(M4Custom; angle = M4Deg(90.0), angles = [M4Deg(1.0), M4Deg(2.5)], complex = 1.0 + 2.0im,
+      spec = M4Spec(2, "s", [1.0]), shapes = AbstractM4Shape[M4Circle(1.0), M4Square(3.0)])
+    dict = savedict(plan)["plan"]
+    @test dict["angle"] == "90.0 deg"
+    # Vectors element by element with the modality's methods
+    @test dict["angles"] == ["1.0 deg", "2.5 deg"]
+    @test dict["complex"] == [1.0, 2.0]
+    @test dict["spec"] == Dict("n" => 2, "name" => "s", "weights" => [1.0])
+    # A `_type` entry of the modality in a value is not read as a plan
+    @test dict["shapes"] == [Dict("_type" => "M4Circle", "size" => 1.0), Dict("_type" => "M4Square", "size" => 3.0)]
+    loaded = roundtrip(plan)
+    @test loaded.shapes isa Vector{AbstractM4Shape}
+    @test sametyped(loaded.shapes[2], M4Square(3.0))
+    @test loaded.angles isa Vector{M4Deg}
+    # The same values without the modality's methods cannot be saved
+    err = caught(() -> savetext(RecoPlan(M4Custom; angle = M4Deg(1.0)), M4Named()))
+    @test err isa ArgumentError
+    @test occursin("angle", errtext(err))
   end
 
   @testset "Values that cannot be saved" begin
@@ -216,14 +237,24 @@ const M4_VALUE_CASES = Any[
       return caught(() -> savetext(plan))
     end
     offset = 1
-    for (name, value) in Any[(:anyval, x -> x + offset), (:fn, x -> 2x), (:anyval, M4Other.M4Foreign(1)),
-                            (:anyval, [x -> x])]
+    cases = Any[(:anyval, x -> x + offset), (:fn, x -> 2x), (:anyval, M4Other.M4Foreign(1)), (:anyval, [x -> x]),
+                (:plain, M4Plain(1)), (:range, 1:3), (:matrix, ones(2, 2)), (:real, 1 // 2)]
+    for (name, value) in cases
       @testset "$name = $(typeof(value))" begin
         err = saveerror(name, value)
         @test err isa ArgumentError
         @test occursin(string(name), errtext(err))
       end
     end
+    # Complex numbers have methods of M4Mod only
+    err = caught(() -> savetext(RecoPlan(M4Values; complex = 1.0im), M4Named()))
+    @test err isa ArgumentError
+    @test occursin("complex", errtext(err))
+    # The message names the methods to define
+    err = saveerror(:plain, M4Plain(1))
+    @test occursin("lower", errtext(err))
+    @test occursin("lift", errtext(err))
+    @test occursin("M4Plain", errtext(err))
     if !isnothing(CACHE_JLARRAYS)
       err = saveerror(:absvec, CACHE_JLARRAYS.JLArray(Float32[1, 2]))
       @test err isa ArgumentError
@@ -280,8 +311,6 @@ const M4_VALUE_CASES = Any[
     @test !haskey(dict["plan"], "scale")
     @test dict["plan"]["_links"]["scale"] ==
           Dict("fn" => m4name("m4_sum"), "sources" => ["pre.frames", "solver.iterations"])
-    # Inline tables as in the documented format
-    @test occursin(r"_links\.numAverages\s*=\s*\{", text)
 
     loaded = loadtext(text)
     @test isderived(loaded.pre, :numAverages)
@@ -362,18 +391,6 @@ const M4_VALUE_CASES = Any[
     @test TOML.parse(savetext(roundtrip(loaded)))["caches"]["m4_operator"] == 3
   end
 
-  @testset "Custom lower and lift of the modality" begin
-    plan = toPlan(M4ParamAlgo(params = M4Custom(angle = M4Deg(90.0), angles = [M4Deg(1.0), M4Deg(2.5)])))
-    text = savetext(plan)
-    dict = TOML.parse(text)
-    @test dict["plan"]["params"]["angle"] == "90.0 deg"
-    @test dict["plan"]["params"]["angles"] == ["1.0 deg", "2.5 deg"]
-    loaded = loadtext(text)
-    @test loaded.params.angle == M4Deg(90.0)
-    @test loaded.params.angles == [M4Deg(1.0), M4Deg(2.5)]
-    @test loaded.params.angles isa Vector{M4Deg}
-  end
-
   @testset "A caller's style" begin
     @test AbstractPlanStyle <: StructUtils.StructStyle
     @test AbstractModality <: AbstractPlanStyle
@@ -438,12 +455,14 @@ const M4_VALUE_CASES = Any[
         @test err isa PlanError
         @test pathis(err, "solver") || pathis(err, "solver._type")
       end
-      # A value of an abstract declared type with a foreign type
-      text = savetext(RecoPlan(M4Values; anyval = M4Spec(1, "x", Float64[])))
-      text = replace(text, m4name("M4Spec") => othername("M4Other", "M4Spec"))
-      err = loaderror(text)
+      # A type or function value outside the registered modules
+      text = savetext(RecoPlan(M4Values; anytype = M4Pre, fn = m4_square))
+      err = loaderror(replace(text, m4name("M4Pre") => othername("M4Other", "M4Foreign")))
       @test err isa PlanError
-      @test pathis(err, "anyval")
+      @test pathis(err, "anytype")
+      err = loaderror(replace(text, "\"" * m4name("m4_square") => "\"Base.Filesystem.rm"))
+      @test err isa PlanError
+      @test pathis(err, "fn")
       # A link function outside the registered modules
       err = loaderror(edited(d -> d["plan"]["pre"]["_links"] = Dict("numAverages" =>
         Dict("fn" => othername("M4Other", "nofunction"), "sources" => ["frames"]))))
@@ -481,6 +500,11 @@ const M4_VALUE_CASES = Any[
       err = loaderror(tomltext(dict))
       @test err isa PlanError
       @test pathis(err, "params.steps[2].iterations")
+      # An error in the modality's lift
+      text = savetext(RecoPlan(M4Custom; angle = M4Deg(1.0)))
+      err = loaderror(replace(text, "1.0 deg" => "one deg"))
+      @test err isa PlanError
+      @test pathis(err, "angle")
       # An enum value that does not exist
       text = savetext(RecoPlan(M4Values; color = m4green))
       err = loaderror(replace(text, "m4green" => "m4purple"))

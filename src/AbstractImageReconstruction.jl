@@ -7,6 +7,7 @@ using StructUtils
 using ScopedValues
 using Compat
 using SHA
+using LRUCache: LRU, cache_info
 
 import AbstractTrees: parent, children
 import Base: fieldtypes, fieldtype, ismissing, propertynames

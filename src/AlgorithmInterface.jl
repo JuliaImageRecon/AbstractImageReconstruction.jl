@@ -58,6 +58,9 @@ Call the step `param` with the type of `algo`: `param(algorithmtype(algo), input
 (param::AbstractImageReconstructionParameters)(algo::AbstractImageReconstructionAlgorithm, inputs...) =
   param(algorithmtype(algo), inputs...)
 
+# Caches are part of `AlgorithmInternals`
+include("Caching/Stores.jl")
+
 export AlgorithmInternals
 """
     AlgorithmInternals()
@@ -75,10 +78,10 @@ mutable struct AlgorithmInternals
   serving::Int
   # Tickets of calls that stopped waiting before their turn
   const abandoned::Set{Int}
-  # Store of the `:algorithm` caches, a `CacheStore`; `build` gives a nested algorithm the store of the outer one
-  caches::Any
-  # Store of the `:plan` caches set by `build`, a `CacheStore` or `nothing`
-  plancaches::Any
+  # Store of the `:algorithm` caches; `build` gives a nested algorithm the store of the outer one
+  caches::CacheStore
+  # Store of the `:plan` caches set by `build`
+  plancaches::Union{CacheStore, Nothing}
   AlgorithmInternals() = new(Threads.Condition(), 0, 0, Set{Int}(), CacheStore(:algorithm), nothing)
 end
 Base.show(io::IO, ::AlgorithmInternals) = print(io, "AlgorithmInternals()")

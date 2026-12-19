@@ -1,4 +1,3 @@
-
 using Base.Iterators: product, zip
 
 export PlanSweep, @plan_sweep
@@ -46,114 +45,33 @@ struct PlanSweep{T, P}
     return new{T, P}(plan, field, values)
   end
 end
-Base.summary(ps::PlanSweep) = "PlanSweep($(typeof(root(ps.plan))), field=$(ps.field), nvalues=$(length(ps)))"
-Base.show(io::IO, ps::PlanSweep) = print(io, summary(ps))
-function Base.show(io::IO, ::MIME"text/plain", ps::PlanSweep)
-    println(io, summary(ps))
-    # Show a small preview of values
-    n = length(ps)
-    maxpreview = 5
-    vals = n <= maxpreview ? ps.values : vcat(ps.values[1:maxpreview], ["..."])
-    print(io, "  values = ")
-    show(io, vals)
-end
+PlanSweep(plan::RecoPlan, field::Symbol, values) = PlanSweep(plan, field, collect(values))
 
-
-function PlanSweep(plan::RecoPlan, field::Symbol, values)
-  return PlanSweep(plan, field, collect(values))
-end
-
+# Sweeps of one root plan, combined as a product or in parallel
 struct ProdSweep
   sweeps::Vector{PlanSweep}
 end
-Base.summary(ps::ProdSweep) = "ProdSweep($(length(ps.sweeps)) sweeps, total_combinations=$(length(ps)))"
-Base.show(io::IO, ps::ProdSweep) = print(io, summary(ps))
-function Base.show(io::IO, ::MIME"text/plain", ps::ProdSweep)
-    println(io, summary(ps))
-    for (i, s) in enumerate(ps.sweeps)
-        println(io, "  [$i] ", summary(s))
-    end
-end
-
 struct ZipSweep
   sweeps::Vector{PlanSweep}
 end
+const AnySweep = Union{PlanSweep, ProdSweep, ZipSweep}
+
+Base.summary(ps::PlanSweep) = "PlanSweep($(typeof(root(ps.plan))), field=$(ps.field), nvalues=$(length(ps)))"
+Base.summary(ps::ProdSweep) = "ProdSweep($(length(ps.sweeps)) sweeps, total_combinations=$(length(ps)))"
 Base.summary(zs::ZipSweep) = "ZipSweep($(length(zs.sweeps)) sweeps, length=$(length(zs)))"
-Base.show(io::IO, zs::ZipSweep) = print(io, summary(zs))
-function Base.show(io::IO, ::MIME"text/plain", zs::ZipSweep)
-    println(io, summary(zs))
-    for (i, s) in enumerate(zs.sweeps)
-        println(io, "  [$i] ", summary(s))
-    end
+Base.show(io::IO, sweep::AnySweep) = print(io, summary(sweep))
+function Base.show(io::IO, ::MIME"text/plain", ps::PlanSweep)
+  println(io, summary(ps))
+  # Show a small preview of values
+  vals = length(ps) <= 5 ? ps.values : vcat(ps.values[1:5], ["..."])
+  print(io, "  values = ")
+  show(io, vals)
 end
-
-# The plan at the steps `path` from `root_plan`
-subplan_at(root_plan::RecoPlan, path::Vector{Any}) = isempty(path) ? root_plan : last(walkpath(root_plan, path))
-
-
-function Base.getindex(sweep::PlanSweep, i::Int)
-  if i < 1 || i > length(sweep.values)
-      throw(BoundsError(sweep, i))
+function Base.show(io::IO, ::MIME"text/plain", sweep::Union{ProdSweep, ZipSweep})
+  println(io, summary(sweep))
+  for (i, s) in enumerate(sweep.sweeps)
+    println(io, "  [$i] ", summary(s))
   end
-  # Create copy from root, then find copy of "self" and set new value
-  base_root = root(sweep.plan)
-  p = copy(base_root)
-  path = pathsteps(sweep.plan)  # from root(base_root) to sweep.plan
-  sub = subplan_at(p, path)
-  setproperty!(sub, sweep.field, sweep.values[i])
-  return p
-end
-
-
-function (sweep::PlanSweep)(i::Int)
-  if i < 1 || i > length(sweep.values)
-    throw(BoundsError(sweep, i))
-  end
-  return sweep.field => sweep.values[i]
-end
-
-function (sweep::ProdSweep)(i::Int)
-  if i < 1 || i > length(sweep)
-    throw(BoundsError(sweep, i))
-  end
-  indices = Tuple(CartesianIndices(Tuple(length.(sweep.sweeps))))[i].I
-  return tuple((sweep_i.field => sweep_i.values[idx] for (sweep_i, idx) in zip(sweep.sweeps, indices))...)
-end
-
-function (sweep::ZipSweep)(i::Int)
-  if i < 1 || i > length(sweep)
-    throw(BoundsError(sweep, i))
-  end
-  return tuple((sweep_i.field => sweep_i.values[i] for sweep_i in sweep.sweeps)...)
-end
-
-function Base.getindex(sweep::ProdSweep, i::Int)
-  if i < 1 || i > length(sweep)
-      throw(BoundsError(sweep, i))
-  end
-  base_root = root(sweep.sweeps[1].plan)
-  p = copy(base_root)
-  indices = Tuple(CartesianIndices(Tuple(length.(sweep.sweeps))))[i].I
-  for (sweep_i, idx) in zip(sweep.sweeps, indices)
-    path = pathsteps(sweep_i.plan)
-    sub  = subplan_at(p, path)
-    setproperty!(sub, sweep_i.field, sweep_i.values[idx])
-  end
-  return p
-end
-
-function Base.getindex(sweep::ZipSweep, i::Int)
-  if i < 1 || i > length(sweep)
-      throw(BoundsError(sweep, i))
-  end
-  base_root = root(sweep.sweeps[1].plan)
-  p = copy(base_root)
-  for sweep_i in sweep.sweeps
-    path = pathsteps(sweep_i.plan)
-    sub  = subplan_at(p, path)
-    setproperty!(sub, sweep_i.field, sweep_i.values[i])
-  end
-  return p
 end
 
 Base.length(sweep::PlanSweep) = length(sweep.values)
@@ -161,87 +79,35 @@ Base.length(sweep::ProdSweep) = prod(length, sweep.sweeps)
 Base.length(sweep::ZipSweep) = length(sweep.sweeps[1])
 
 Base.eltype(sweep::PlanSweep) = typeof(root(sweep.plan))
-Base.eltype(sweep::ProdSweep) = eltype(first(sweep.sweeps))
-Base.eltype(sweep::ZipSweep) = eltype(first(sweep.sweeps))
+Base.eltype(sweep::Union{ProdSweep, ZipSweep}) = eltype(first(sweep.sweeps))
 
-Base.firstindex(sweep::PlanSweep) = 1
-Base.firstindex(sweep::ProdSweep) = 1
-Base.firstindex(sweep::ZipSweep) = 1
-Base.lastindex(sweep::PlanSweep) = length(sweep)
-Base.lastindex(sweep::ProdSweep) = length(sweep)
-Base.lastindex(sweep::ZipSweep) = length(sweep)
+Base.firstindex(sweep::AnySweep) = 1
+Base.lastindex(sweep::AnySweep) = length(sweep)
+Base.iterate(sweep::AnySweep, i::Int = 1) = i > length(sweep) ? nothing : (sweep[i], i + 1)
 
+# The sweeps and the indices of their values in the `i`th combination
+entries(sweep::PlanSweep, i::Int) = ((sweep, i),)
+entries(sweep::ProdSweep, i::Int) = zip(sweep.sweeps, Tuple(CartesianIndices(Tuple(length.(sweep.sweeps)))[i]))
+entries(sweep::ZipSweep, i::Int) = ((s, i) for s in sweep.sweeps)
 
-Base.iterate(sweep::PlanSweep) = (getindex(sweep, 1), 2)
-function Base.iterate(sweep::PlanSweep, i::Int)
-  if i > length(sweep.values)
-    return nothing
-  end
-  return (getindex(sweep, i), i + 1)
+# The fields and values of the `i`th combination: a pair for a `PlanSweep`, a tuple of pairs otherwise
+function (sweep::AnySweep)(i::Int)
+  1 <= i <= length(sweep) || throw(BoundsError(sweep, i))
+  pairs = Tuple(s.field => s.values[j] for (s, j) in entries(sweep, i))
+  return sweep isa PlanSweep ? only(pairs) : pairs
 end
 
-Base.iterate(sweep::ProdSweep) = (getindex(sweep, 1), 2)
-function Base.iterate(sweep::ProdSweep, i::Int)
-  if i > length(sweep)
-    return nothing
+# A copy of the root plan with the values of the `i`th combination
+function Base.getindex(sweep::AnySweep, i::Int)
+  1 <= i <= length(sweep) || throw(BoundsError(sweep, i))
+  combination = entries(sweep, i)
+  p = copy(root(first(first(combination)).plan))
+  for (s, j) in combination
+    steps = pathsteps(s.plan)
+    sub = isempty(steps) ? p : last(walkpath(p, steps))
+    setproperty!(sub, s.field, s.values[j])
   end
-  return (getindex(sweep, i), i + 1)
-end
-
-Base.iterate(sweep::ZipSweep) = (getindex(sweep, 1), 2)
-function Base.iterate(sweep::ZipSweep, i::Int)
-  if i > length(sweep)
-    return nothing
-  end
-  return (getindex(sweep, i), i + 1)
-end
-
-
-
-function parse_dot_path(ex, fields = [])
-  if ex isa Symbol
-    return :($ex), fields
-  end
-  if Meta.isexpr(ex, :(.))
-    remaining, last_field = ex.args
-    pushfirst!(fields, last_field)
-    return parse_dot_path(remaining, fields)
-  end
-  error("Expected plan.field notation, got $ex")
-end
-
-function build_getproperty_chain(base, fields::Vector)
-  if isempty(fields)
-    return base
-  end
-  expr = base
-  for field in fields
-    expr = :((getproperty($expr, $field)))
-  end
-  return expr
-end
-
-function create_plan_sweep(ex)
-  if Meta.isexpr(ex, :(=))
-    lhs, rhs = ex.args
-    base, fields = parse_dot_path(lhs)
-    
-    if isempty(fields)
-      error("Expected plan.field notation, got $lhs")
-    end
-    
-    if length(fields) == 1
-      parent_plan = base
-      sweep_field = fields[1]
-    else
-      parent_plan = build_getproperty_chain(base, fields[1:end-1])
-      sweep_field = last(fields)
-    end
-    
-    return :(PlanSweep($(esc(parent_plan)), $(esc(sweep_field)), $(esc(rhs))))
-  else
-    error("Expected plan.field = iter notation, got $ex")
-  end
+  return p
 end
 
 """
@@ -250,7 +116,26 @@ end
 Create a PlanSweep using an assignment syntax
 """
 macro plan_sweep(ex)
-  return create_plan_sweep(ex)
+  if !(Meta.isexpr(ex, :(=)) && Meta.isexpr(ex.args[1], :.))
+    throw(ArgumentError("@plan_sweep expects `plan.field = values`, got `$ex`"))
+  end
+  (plan, field), values = ex.args[1].args, ex.args[2]
+  return :(PlanSweep($(esc(plan)), $(esc(field)), $(esc(values))))
+end
+
+# Sweeps of a product or zip must share the root plan and differ in their plan or field
+function checksweeps(sweeps, what)
+  if length(unique([root(sweep.plan) for sweep in sweeps])) != 1
+    throw(ArgumentError("Sweeps don't all share the same root"))
+  end
+  seen = Set{Tuple{RecoPlan, Symbol}}()
+  for sweep in sweeps
+    key = (sweep.plan, sweep.field)
+    if key in seen
+      throw(ArgumentError("Duplicate sweep: plan $(typeof(sweep.plan)) with field $(sweep.field) already in $what"))
+    end
+    push!(seen, key)
+  end
 end
 
 """
@@ -277,19 +162,7 @@ Throws
 - ArgumentError if duplicate sweeps target the same plan-field combination
 """
 function Iterators.product(sweeps::PlanSweep...)
-  if length(unique([root(sweep.plan) for sweep in sweeps])) != 1
-    throw(ArgumentError("Sweeps don't all share the same root"))
-  end
-
-  seen = Set{Tuple{RecoPlan, Symbol}}()
-  for sweep in sweeps
-    key = (sweep.plan, sweep.field)
-    if key in seen
-      throw(ArgumentError("Duplicate sweep: plan $(typeof(sweep.plan)) with field $(sweep.field) already in product"))
-    end
-    push!(seen, key)
-  end
-
+  checksweeps(sweeps, "product")
   return ProdSweep(collect(sweeps))
 end
 
@@ -308,7 +181,7 @@ iter = Iterators.zip(
 )
 for p in iter
   algo = build(p)
-  # Runs 3 combinations: (1,CGNR), (10,Kaczmarz), (100,GMRES)
+  # Runs 3 combinations: (1,CGNR), (10,Kaczmarz), (100,FISTA)
 end
 ```
 
@@ -318,23 +191,7 @@ end
 - ArgumentError if duplicate sweeps target the same plan-field combination
 """
 function Iterators.zip(sweeps::PlanSweep...)
-  if length(unique([root(sweep.plan) for sweep in sweeps])) != 1
-    throw(ArgumentError("Sweeps don't all share the same root"))
-  end
-
-  lengths = length.(sweeps)
-  if length(unique(lengths)) > 1
-      throw(ArgumentError("All PlanSweeps must have same length for zip"))
-  end
-  
-  seen = Set{Tuple{RecoPlan, Symbol}}()
-  for sweep in sweeps
-      key = (sweep.plan, sweep.field)
-      if key in seen
-          throw(ArgumentError("Duplicate sweep: plan $(typeof(sweep.plan)) with field $(sweep.field) already in zip"))
-      end
-      push!(seen, key)
-  end
-  
+  checksweeps(sweeps, "zip")
+  length(unique(length.(sweeps))) > 1 && throw(ArgumentError("All PlanSweeps must have same length for zip"))
   return ZipSweep(collect(sweeps))
 end

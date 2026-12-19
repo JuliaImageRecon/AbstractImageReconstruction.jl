@@ -163,7 +163,8 @@ lock(() -> (@cached :algorithm key = (size(sinograms),) length(sinograms)), file
 cachesize!(plan, :radonoperator, 4)
 first(filter(c -> c.name === :radonoperator, cacheinfo(plan))).maxsize
 
-# `empty!` drops the results of one cache, `emptycaches!` those of all caches:
+# `empty!` drops the results of one cache and resets its counts; arrays it computes afterwards have new origins, so
+# caches that take them compute again. `emptycaches!` drops the results of all caches:
 empty!(plan, :radonoperator)
 emptycaches!(fileplan)
 cacheinfo(fileplan)

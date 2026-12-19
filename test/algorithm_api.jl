@@ -932,7 +932,7 @@ end
 
 @testset "Removed interface" begin
   for name in (:ProcessResultCache, :AbstractUtilityReconstructionParameters, :process, :parameter, :loadListener,
-               :plan_sweep, :ThreadPools, :Scratch, :LRUCache)
+               :plan_sweep, :ThreadPools, :Scratch)
     @test !isdefined(AbstractImageReconstruction, name)
   end
 
@@ -971,7 +971,7 @@ end
 
   # Unused dependencies
   project = TOML.parsefile(joinpath(pkgdir(AbstractImageReconstruction), "Project.toml"))
-  for dep in ("ThreadPools", "Scratch", "LRUCache")
+  for dep in ("ThreadPools", "Scratch")
     @test !haskey(project["deps"], dep)
   end
 end

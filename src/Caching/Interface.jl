@@ -1,5 +1,5 @@
 # The store of a plan is the store of its root plan
-cachestore(plan::RecoPlan) = getfield(root(plan), :caches)::CacheStore
+cachestore(plan::RecoPlan) = getfield(root(plan), :caches)
 cachestore(algo::AbstractImageReconstructionAlgorithm) = algorithmstore(algo)
 
 # Called by `build`: the algorithm uses the store of the plan for `:plan` caches
@@ -30,8 +30,7 @@ function cachesize!(owner::CacheOwner, name::Symbol, n::Integer)
   store = cachestore(owner)
   lock(store.lock) do
     store.sizes[name] = n
-    cache = get(store.caches, name, nothing)
-    isnothing(cache) || evict!(cache, n)
+    haskey(store.caches, name) && resize!(store.caches[name].entries; maxsize = n)
   end
   return n
 end
@@ -40,22 +39,16 @@ end
     empty!(plan::RecoPlan, name::Symbol)
     empty!(algo::AbstractImageReconstructionAlgorithm, name::Symbol)
 
-Drop all results of the cache `name` of the plan store or of the algorithm store. Arrays computed afterwards have new
-origins, so caches that take them as inputs compute again. The numbers of hits and misses are kept.
+Drop all results of the cache `name` of the plan store or of the algorithm store and reset its numbers of hits and
+misses. Arrays computed afterwards have new origins, so caches that take them as inputs compute again.
 """
 function Base.empty!(owner::CacheOwner, name::Symbol)
   store = cachestore(owner)
   lock(store.lock) do
-    cache = get(store.caches, name, nothing)
-    isnothing(cache) || emptycache!(cache)
+    haskey(store.caches, name) && empty!(store.caches[name].entries)
+    store.generation += 1
   end
   return owner
-end
-
-function emptycache!(cache::Cache)
-  empty!(cache.entries)
-  cache.epoch += 1
-  return cache
 end
 
 """
@@ -67,7 +60,10 @@ cached call was redefined or a file read by a cached step was changed.
 """
 function emptycaches!(owner::CacheOwner)
   store = cachestore(owner)
-  lock(() -> foreach(emptycache!, values(store.caches)), store.lock)
+  lock(store.lock) do
+    foreach(cache -> empty!(cache.entries), values(store.caches))
+    store.generation += 1
+  end
   return owner
 end
 
@@ -82,13 +78,10 @@ properties `name`, `scope` (of the `@cached` declaration), `hits`, `misses`, `en
 function cacheinfo(owner::CacheOwner)
   store = cachestore(owner)
   snapshot = lock(store.lock) do
-    map(collect(values(store.caches))) do cache
-      results = Any[entry.value for entry in values(cache.entries)]
-      (cache.name, cache.scope, cache.hits, cache.misses, results, effectivesize(store, cache))
-    end
+    [(name, cache.scope, cache_info(cache.entries), collect(values(cache.entries))) for (name, cache) in store.caches]
   end
-  info = map(snapshot) do (name, scope, hits, misses, results, maxsize)
-    (; name, scope, hits, misses, entries = length(results), maxsize, bytes = Base.summarysize(results))
+  info = map(snapshot) do (name, scope, c, results)
+    (; name, scope, c.hits, c.misses, entries = c.currentsize, c.maxsize, bytes = Base.summarysize(results))
   end
   return sort!(info; by = c -> string(c.name))
 end

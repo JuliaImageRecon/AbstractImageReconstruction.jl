@@ -1,7 +1,6 @@
 struct NotSpecified end
 const notspecified = NotSpecified()
 
-# Inspired by StructUtils.jl
 struct FieldSpec
   isconst::Bool
   isatomic::Bool
@@ -11,8 +10,9 @@ struct FieldSpec
   doc::Any # docstring expression or nothing
 end
 
-function FieldSpec(ex; name = notspecified, type = notspecified, isconst = false, isatomic = false,
-                   default = notspecified, doc = nothing)
+# Specification of the field `ex` with the docstring `doc`, or `nothing` if `ex` is no field
+function FieldSpec(ex, doc)
+  isconst, isatomic, type, default = false, false, notspecified, notspecified
   if Meta.isexpr(ex, :macrocall) && ex.args[1] == Symbol("@atomic")
     isatomic = true
     ex = ex.args[3]
@@ -108,7 +108,7 @@ function parse_struct_spec(macroname::String, struct_expr, root::Type)
     elseif Meta.isexpr(item, :macrocall) && item.args[1] != Symbol("@atomic")
       @warn "Unexpected macro call $(item.args[1]) in $macroname struct $name"
     elseif item isa Symbol || item isa Expr
-      field = FieldSpec(item; doc)
+      field = FieldSpec(item, doc)
       if !isnothing(field)
         push!(fields, field)
       end
