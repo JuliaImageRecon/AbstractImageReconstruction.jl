@@ -1,5 +1,5 @@
 export AbstractPlanStyle, AbstractModality, PlanRegistry, addplans!, addmodule!, plannames
-@compat public modality, registry, modalityname, formatversion, migrate
+@compat public modality, registry, modalityname, recovertype, recoverproperty
 
 """
     AbstractPlanStyle <: StructUtils.StructStyle
@@ -17,9 +17,10 @@ StructUtils.lift(style::ServerStyle, ::Type{T}, source::AbstractDict) where {T <
 ```
 
 `StructUtils.lower` and `StructUtils.lift` methods that the style does not define fall back to those of its modality,
-then to those of AbstractImageReconstruction. The header of the file,
-[`formatversion`](@ref AbstractImageReconstruction.formatversion) and
-[`migrate`](@ref AbstractImageReconstruction.migrate) come from the modality, so a file is the same with either style.
+then to those of AbstractImageReconstruction. The header of the file and the hooks
+[`recovertype`](@ref AbstractImageReconstruction.recovertype) and
+[`recoverproperty`](@ref AbstractImageReconstruction.recoverproperty) come from the modality, so a file is the same
+with either style.
 """
 abstract type AbstractPlanStyle <: StructUtils.StructStyle end
 
@@ -73,35 +74,59 @@ A plan file of another name is not loaded with `m`.
 modalityname(m::AbstractModality) = string(nameof(typeof(m)))
 
 """
-    formatversion(m::AbstractModality)
+    recovertype(m::AbstractModality, name::String, properties, version)
 
-Return the version of the plan files of the modality, an integer, by default 1. A package increases it when its plan
-files change, for example when it renames a type or a property, and defines
-[`migrate`](@ref AbstractImageReconstruction.migrate) from the previous version.
-"""
-formatversion(::AbstractModality) = 1
+Recover a plan or a value of the type `name` that does not resolve in the registered modules of `m`, such as a type
+that a later version of the package of the modality removed. `name` is the type name as written in the file, with its
+module path, such as `"OurRadonReco.RadonFramesParameters"`. [`loadPlan`](@ref) calls it for the type of a plan and
+for the type saved with a value. `properties` are the properties of the plan as a `Dict{String, Any}`, or the value,
+as plain data without keys of AbstractImageReconstruction; nested plans are
+[`SavedPlan`](@ref AbstractImageReconstruction.SavedPlan)s and nested values saved with their type
+[`SavedValue`](@ref AbstractImageReconstruction.SavedValue)s, which keep their types wherever the hook puts them.
+`version` is the version of the package of the modality that saved the file, a `VersionNumber`, or `nothing` if the
+file has none; it is there for the decisions of the hook only, since loading never depends on the version. Return
 
-"""
-    migrate(m::AbstractModality, ::Val{n}, dict) where {n}
+- `NewType => properties2`: the plan or value is loaded as `NewType` from the plain data `properties2`, as strictly as
+  any other; nested plans and values of types that do not resolve are recovered in the same way;
+- a value, for a value saved with its type;
+- `nothing` (the default) for the usual [`PlanError`](@ref).
 
-Change the dictionary `dict` of a plan file of the modality `m` from format `n` to format `n + 1` and return it.
-[`loadPlan`](@ref) calls it for each format from the format of the file up to
-[`formatversion`](@ref AbstractImageReconstruction.formatversion), before any type is looked up. `dict` holds the
-whole file: the header, the `"caches"` and the `"plan"` table.
-[`renametype!`](@ref AbstractImageReconstruction.renametype!) and
-[`renameproperty!`](@ref AbstractImageReconstruction.renameproperty!) cover the usual changes:
+Other data is read by the declared types of `NewType`. A property renamed within a recovered type is renamed either
+here, in `properties2`, or by [`recoverproperty`](@ref AbstractImageReconstruction.recoverproperty) for `NewType`.
+Links of a recovered plan are kept if their sources still exist; links whose sources no longer exist are dropped. One
+warning lists what the hooks changed while loading a file, the dropped links included.
 
 ```julia
-function AbstractImageReconstruction.migrate(::Radon, ::Val{1}, dict)
-  AbstractImageReconstruction.renametype!(dict, "OurRadonReco.OldParameters" => "OurRadonReco.NewParameters")
-  return AbstractImageReconstruction.renameproperty!(dict, "OurRadonReco.NewParameters", "n" => "count")
+function AbstractImageReconstruction.recovertype(::Radon, name::String, properties, version)
+  name == "OurRadonReco.RadonFramesParameters" || return nothing
+  properties["numAverages"] = pop!(properties, "averages")
+  return RadonPreprocessingParameters => properties
 end
 ```
 """
-function migrate(m::AbstractModality, ::Val{n}, dict) where {n}
-  throw(PlanError("", "no migration of $(modalityname(m)) plans from format $n to format $(n + 1); define " *
-                      "`AbstractImageReconstruction.migrate(::$(typeof(m)), ::Val{$n}, dict)`"))
+recovertype(::AbstractModality, name, properties, version) = nothing
+
+"""
+    recoverproperty(m::AbstractModality, T::Type, name::String, data, version)
+
+Recover the property `name` of a plan of type `T`, which `T` does not have, such as a property that a later version of
+the package of the modality renamed or removed. [`loadPlan`](@ref) calls it with the value of the property as plain
+data `data` (with [`SavedPlan`](@ref AbstractImageReconstruction.SavedPlan)s and
+[`SavedValue`](@ref AbstractImageReconstruction.SavedValue)s as for `recovertype`) and the `version` as for
+[`recovertype`](@ref AbstractImageReconstruction.recovertype). Return
+`newname => data2` to read `data2` as the property `newname`, `missing` to leave the property out, or `nothing` (the
+default) for the usual [`PlanError`](@ref). The link of the property moves with it or is left out with it.
+
+```julia
+function AbstractImageReconstruction.recoverproperty(::Radon, ::Type{<:RadonPreprocessingParameters},
+    name::String, data, version)
+  name == "averages" && return "numAverages" => data
+  name == "comment" && return missing
+  return nothing
 end
+```
+"""
+recoverproperty(::AbstractModality, T, name, data, version) = nothing
 
 """
     PlanRegistry(; paths = String[], modules = Module[])

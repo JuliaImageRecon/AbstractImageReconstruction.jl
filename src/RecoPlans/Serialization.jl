@@ -1,28 +1,30 @@
-# Plan files: types and functions by name, values, plans and links, the header and migration
+# Plan files: types and functions by name, values, plans and links, the header and recovery of older plans
 
 export savePlan, loadPlan
-@compat public renametype!, renameproperty!
+@compat public SavedPlan, SavedValue
 
 # Version of the syntax of plan files of AbstractImageReconstruction
 const SYNTAX = 1
 
-const HEADER_KEYS = ("modality", "format", "syntax")
-const FILE_KEYS = (HEADER_KEYS..., "caches", "plan")
+const FILE_KEYS = ("modality", "version", "syntax", "caches", "plan")
 
 const TomlTable = Dict{String, Any}
 
-# State of saving or loading: the style, its modality, the registered modules, the path of the property, and the links
-# found while loading
+# State of saving or loading: the style, its modality, the registered modules, the path of the property, the links
+# found while loading, the package version of the file and what the recovery hooks changed
 struct PlanContext
   style::AbstractPlanStyle
   modality::AbstractModality
   modules::Vector{Module}
   path::String
   links::Vector{Any}
+  version::Union{Nothing, VersionNumber}
+  recovered::Vector{String}
 end
-PlanContext(style::AbstractPlanStyle) =
-  PlanContext(style, modality(style), registeredmodules(style), "", Any[])
-at(ctx::PlanContext, path::AbstractString) = PlanContext(ctx.style, ctx.modality, ctx.modules, String(path), ctx.links)
+PlanContext(style::AbstractPlanStyle, version = nothing) =
+  PlanContext(style, modality(style), registeredmodules(style), "", Any[], version, String[])
+at(ctx::PlanContext, path::AbstractString) =
+  PlanContext(ctx.style, ctx.modality, ctx.modules, String(path), ctx.links, ctx.version, ctx.recovered)
 
 const PLANCONTEXT = ScopedValue{Union{Nothing, PlanContext}}(nothing)
 
@@ -263,13 +265,18 @@ fall back to its modality, and those of a modality to the defaults of AbstractIm
 If the declared type of the property does not determine the concrete type of the value (a `Union`, an abstract type,
 `Any` or a free type parameter), [`savePlan`](@ref) writes the type with the value, as
 `{ _type = "<name>", _value = <lowered value> }`; the elements of vectors and tuples likewise with the declared element
-type. Types and functions are written by their name without a type. In a property declared as a `Vector` or `Tuple`
-type, vectors and tuples are written by their elements without a type of their own; in a property of another type,
-such as `AbstractVector` or `Any`, they are written with their type.
+type. Values that are read as their type from their plain data alone are written without a type: types and functions
+by their name, and `Int64`, `Float64`, `Bool` and `String` values, except a string that names a type or function of
+the declared type. In a property declared as a `Vector` or `Tuple` type, vectors and tuples
+are written by their elements without a type of their own; in a property of another type, such as `AbstractVector` or
+`Any`, they are written with their type.
 
-`StructUtils.make` lifts the fields of a struct by their declared types, and AbstractImageReconstruction writes types
-only for properties and for elements of vectors and tuples. A struct saved with `StructUtils.make` whose field has an
-abstract type therefore needs a `lift` method of the modality for the type of that field.
+Every value that these defaults write, the defaults of
+[`StructUtils.lift`](@ref StructUtils.lift(::AbstractPlanStyle, ::Type{T}, ::Any) where {T}) read back, as a property
+and as a field of a struct saved by its fields with `StructUtils.make(Dict{String, Any}, x)` and
+`StructUtils.make(style, T, source)`. Methods of a modality keep the same rule: `lift` reads what `lower` writes.
+Fields of such a struct are written without types; a field of an abstract type whose value is of another kind, such as
+an `Int32` or a struct, needs a `lift` method of the modality for the type of that field.
 
 [`savePlan`](@ref) throws an `ArgumentError` that names the property for a value without a method.
 """
@@ -292,21 +299,33 @@ Lift a value of type `T` from the plain data `source` that
 [`StructUtils.lower`](@ref StructUtils.lower(::AbstractPlanStyle, ::Any)) returned, with `style`, and return the value
 and a state, as `StructUtils.lift` does: `(value, source)`. `T` is the declared type of the property, or the type saved
 with the value if the declared type does not determine it, so `T` is concrete, except for vectors, tuples, types and
-functions. The value must be of type `T`. Methods that a caller's style does not define fall back to its modality,
-and those of a modality to the defaults of AbstractImageReconstruction, the counterparts of those of `lower`: an empty
-dictionary is `nothing`, vectors and tuples are lifted element by element with the element types of `T`, and strings
-are types or functions for such declared types. Other values are converted with `StructUtils.lift(T, source)`, which
-covers numbers, strings, symbols and enums.
+functions; in a field of a struct read with `StructUtils.make`, `T` is the declared type of the field. The value must
+be of type `T`. Methods that a caller's style does not define fall back to its modality, and those of a modality to the
+defaults of AbstractImageReconstruction, the counterparts of those of `lower`: an empty dictionary is `nothing` for
+every `T` that admits `nothing`, vectors and tuples are lifted element by element with the element types of `T`, and
+strings are types or functions of the registered modules for a `T` that admits them (for a `T` that also admits
+strings, a string that names no type or function of type `T` stays a string). Fields of structs saved with
+`StructUtils.make` have no types saved with them, so a string in a field of type `Any` whose text names a type or
+function of the registered modules loads as that type or function. Other values are converted with
+`StructUtils.lift(T, source)`, which covers numbers, strings, symbols and enums.
 """
 StructUtils.lift(style::AbstractPlanStyle, ::Type{T}, source) where {T} = StructUtils.lift(modality(style), T, source)
-StructUtils.lift(::AbstractModality, ::Type{T}, source) where {T} = (StructUtils.lift(T, source), source)
+function StructUtils.lift(m::AbstractModality, ::Type{T}, source) where {T}
+  source isa AbstractDict && isempty(source) && Nothing <: T && return nothing, source
+  if source isa AbstractString && admitsnames(T)
+    obj = resolvename(plancontext(m), T, source)
+    isnothing(obj) || return obj, source
+  end
+  return StructUtils.lift(T, source), source
+end
+# `StructUtils.make` reads a field whose type admits `nothing` as `nothing` for a null-like source
+StructUtils.nulllike(::AbstractPlanStyle, source::AbstractDict) = isempty(source)
 # Resolve the ambiguities with the method of StructUtils for 0-dimensional arrays
 StructUtils.lift(style::AbstractPlanStyle, ::Type{A}, source) where {T, A <: AbstractArray{T, 0}} =
   StructUtils.lift(modality(style), A, source)
 StructUtils.lift(::AbstractModality, ::Type{A}, source) where {T, A <: AbstractArray{T, 0}} =
   (StructUtils.lift(A, source), source)
 
-StructUtils.lift(::AbstractModality, ::Type{Nothing}, source::AbstractDict) = (nothing, source)
 function StructUtils.lift(m::AbstractModality, ::Type{T}, source::AbstractVector) where {T <: AbstractVector}
   ctx = plancontext(m)
   E = something(elementbound(T), Any)
@@ -343,10 +362,32 @@ savedwithtype(D) = !(isconcretetype(D) || D <: Type || D <: Function || D <: Vec
 
 const PLAIN_TYPES = Union{Bool, Int64, Float64, String}
 
+# Whether values of the declared type `D` may be types or functions, which are saved by their name
+admitsnames(D) = typeintersect(D, Union{Type, Function}) !== Union{}
+
+# Whether `x` is saved without its type in a property of declared type `D`: its plain data is read as its type anyway.
+# A string that names a type or function of type `D` would be read as that and keeps its type.
+untagged(ctx::PlanContext, D, x) = x isa Union{Type, Function} ||
+  (x isa PLAIN_TYPES && x isa D && !(x isa String && admitsnames(D) && !isnothing(resolvename(ctx, D, x))))
+
+# Type or function of type `D` named by the string `s`, or `nothing`
+function resolvename(ctx::PlanContext, D, s::AbstractString)
+  for parse in (parsetype, parsefunction)
+    obj = try
+      parse(ctx, s, ctx.path)
+    catch err
+      err isa PlanError || rethrow()
+      continue
+    end
+    obj isa D && return obj
+  end
+  return nothing
+end
+
 # Plain data of `x`, of declared type `D`, for the property at `ctx.path`
 function lowervalue(ctx::PlanContext, D, x)
   ismissing(x) && throw(cannotsave(ctx.path, "`missing` cannot be saved as part of a value"))
-  if savedwithtype(D)
+  if savedwithtype(D) && !untagged(ctx, D, x)
     T = typeof(x)
     return TomlTable("_type" => typestring(ctx, T, ctx.path), "_value" => lowervalue(ctx, T, x))
   end
@@ -383,15 +424,29 @@ plainvalue(ctx::PlanContext, raw) = lowervalue(ctx, typeof(raw), raw)
 # Value of declared type `D` read from `raw` for the property at `ctx.path`
 function liftvalue(ctx::PlanContext, D, raw)
   if raw isa AbstractDict && haskey(raw, "_type")
-    (haskey(raw, "_value") && length(raw) == 2 && raw["_type"] isa String) ||
+    istagged(raw) ||
       throw(PlanError(ctx.path, "a value with its type is a table of `_type`, a type name, and `_value`"))
-    T = parsetype(ctx, raw["_type"], ctx.path)
-    (T isa Type && T <: D) || throw(PlanError(ctx.path, "the type `$(raw["_type"])` is not a subtype of $D"))
+    name = raw["_type"]
+    T = try
+      parsetype(ctx, name, ctx.path)
+    catch err
+      err isa PlanError || rethrow()
+      recovered = recoveredtype(ctx, name, plaindata(raw["_value"]), err)
+      recovered isa Pair || return checkedvalue(ctx, D, recovered, "`recovertype` returned a value")
+      recovered.first <: D || throw(PlanError(ctx.path, "`recovertype` returned type $(recovered.first) for " *
+                                                        "`$name`, which is not a subtype of $D"))
+      return liftvalue(ctx, recovered.first, recovered.second)
+    end
+    (T isa Type && T <: D) || throw(PlanError(ctx.path, "the type `$name` is not a subtype of $D"))
     return liftvalue(ctx, T, raw["_value"])
   end
-  savedwithtype(D) &&
+  if savedwithtype(D)
+    obj = raw isa AbstractString && admitsnames(D) ? resolvename(ctx, D, raw) : nothing
+    isnothing(obj) || return obj
+    raw isa PLAIN_TYPES && raw isa D && return liftvalue(ctx, typeof(raw), raw)
     throw(PlanError(ctx.path, "the value has no type, and its declared type $D does not determine it; write " *
                               "`{ _type = \"<type>\", _value = <value> }`"))
+  end
   result = try
     with(() -> StructUtils.lift(ctx.style, D, raw), PLANCONTEXT => ctx)
   catch err
@@ -402,10 +457,15 @@ function liftvalue(ctx::PlanContext, D, raw)
     throw(PlanError(ctx.path, "`StructUtils.lift(::$(typeof(ctx.style)), ::Type{$D}, source)` returned no tuple " *
                               "of the value and a state"))
   end
-  value = first(result)
-  value isa D || throw(PlanError(ctx.path, "the value read for type $D is of type $(typeof(value))"))
-  return value
+  return checkedvalue(ctx, D, first(result), "the value read for type $D is")
 end
+
+checkedvalue(ctx::PlanContext, D, value, what) =
+  value isa D ? value : throw(PlanError(ctx.path, "$what of type $(typeof(value)), not of type $D"))
+
+# Whether `raw` is a value with its type, a table of `_type` and `_value`
+istagged(raw) =
+  raw isa AbstractDict && length(raw) == 2 && get(raw, "_type", nothing) isa String && haskey(raw, "_value")
 
 # Table of a plan: its type, its set values and its links
 function lowerplan(ctx::PlanContext, plan::RecoPlan{T}) where {T}
@@ -466,24 +526,43 @@ function makeplan(ctx::PlanContext, dict)
   haskey(dict, "_type") || throw(PlanError(path, "the plan has no `_type`"))
   name = dict["_type"]
   name isa String || throw(PlanError(path, "`_type` is not a string"))
-  T = parsetype(ctx, name, path)
+  links = get(dict, "_links", TomlTable())
+  links isa AbstractDict || throw(PlanError(joinpathname(path, "_links"), "`_links` is not a table"))
+  # Whether a recovery hook changed the plan; its links are then set only if they still resolve
+  recovered = false
+  T = try
+    parsetype(ctx, name, path)
+  catch err
+    err isa PlanError || rethrow()
+    result = recoveredtype(ctx, name, savedproperties(dict), err)
+    (result isa Pair && result.second isa AbstractDict) ||
+      throw(PlanError(path, "`recovertype` returned no pair of a type and the properties of the plan `$name`"))
+    recovered = true
+    dict = result.second
+    result.first
+  end
   (T isa Type && T <: PlanTarget) ||
     throw(PlanError(path, "`$name` is not a type of parameters or of an algorithm"))
   plan = emptyplan(T)
   available = propertynames(plan)
-  for k in keys(dict)
-    k in ("_type", "_links") && continue
-    if !(Symbol(k) in available)
-      names = rankednames(Symbol(k), collect(available))
-      throw(PlanError(joinpathname(path, k), "property `$k` does not exist in RecoPlan{$(nameof(T))}" *
-                                             availabletext(names), String.(names)))
-    end
+  raws = Dict{Symbol, Any}(Symbol(k) => v for (k, v) in dict if Symbol(k) in available)
+  links = TomlTable(links)
+  for (k, v) in dict
+    (k in ("_type", "_links") || Symbol(k) in available) && continue
+    result = recoveredproperty(at(ctx, joinpathname(path, k)), T, k, v, available)
+    recovered = true
+    link = pop!(links, k, nothing)
+    isnothing(result) && continue
+    haskey(raws, result.first) &&
+      throw(PlanError(joinpathname(path, result.first), "`recoverproperty` gave property `$(result.first)` for " *
+                                                        "`$k`, which the plan has already"))
+    raws[result.first] = result.second
+    isnothing(link) || (links[string(result.first)] = link)
   end
   for name in available
-    key = string(name)
-    haskey(dict, key) || continue
+    haskey(raws, name) || continue
     ppath = joinpathname(path, name)
-    value = readproperty(at(ctx, ppath), plan, name, dict[key])
+    value = readproperty(at(ctx, ppath), plan, name, raws[name])
     try
       setproperty!(plan, name, value)
     catch err
@@ -491,17 +570,17 @@ function makeplan(ctx::PlanContext, dict)
       throw(PlanError(ppath, err.cause, err.names))
     end
   end
-  if haskey(dict, "_links")
-    links = dict["_links"]
-    links isa AbstractDict || throw(PlanError(joinpathname(path, "_links"), "`_links` is not a table"))
-    for (k, link) in links
-      if !(Symbol(k) in available)
-        names = rankednames(Symbol(k), collect(available))
-        throw(PlanError(joinpathname(path, k), "the link names property `$k`, which does not exist in " *
-                                               "RecoPlan{$(nameof(T))}" * availabletext(names), String.(names)))
+  for (k, link) in links
+    if !(Symbol(k) in available)
+      if recovered
+        push!(ctx.recovered, "$(reportpath(joinpathname(path, k))): link dropped, the property does not exist")
+        continue
       end
-      push!(ctx.links, (plan, Symbol(k), link, joinpathname(path, k)))
+      names = rankednames(Symbol(k), collect(available))
+      throw(PlanError(joinpathname(path, k), "the link names property `$k`, which does not exist in " *
+                                             "RecoPlan{$(nameof(T))}" * availabletext(names), String.(names)))
     end
+    push!(ctx.links, (plan, Symbol(k), link, joinpathname(path, k), recovered))
   end
   return plan
 end
@@ -528,26 +607,140 @@ function isplantable(ctx::PlanContext, D, raw)
   T = try
     parsetype(ctx, raw["_type"], ctx.path)
   catch
-    return false
+    # A plan of a type that does not resolve is recovered by `makeplan`, a value with its type by `liftvalue`
+    return !istagged(raw)
   end
   return T isa Type && T <: PlanTarget
 end
 
 function setlinks!(ctx::PlanContext, plan::RecoPlan)
-  for (target, name, link, path) in ctx.links
-    (link isa AbstractDict && haskey(link, "fn") && haskey(link, "sources")) ||
-      throw(PlanError(path, "a link is a table with `fn` and `sources`"))
-    (link["fn"] isa String && link["sources"] isa AbstractVector && all(s -> s isa String, link["sources"])) ||
-      throw(PlanError(path, "`fn` of a link is a function name and `sources` a list of paths"))
-    isempty(link["sources"]) && throw(PlanError(path, "the link has no sources"))
-    fn = parsefunction(ctx, link["fn"], path)
-    sources = SourcePath[parsesource(s, path) for s in link["sources"]]
-    properties(target)[name].link = PlanLink(fn, sources)
+  for (target, name, link, path, recovered) in ctx.links
+    try
+      setlink!(ctx, target, name, link, path, recovered)
+    catch err
+      (recovered && err isa PlanError) || rethrow()
+      push!(ctx.recovered, "$(reportpath(path)): link dropped, $(sprint(showerror, err))")
+    end
   end
   update!(plan) do changes
     append!(changes.recompute, linkedproperties(plan))
   end
   return plan
+end
+
+# Set the link of property `name` of `target` from its table `link`; of a recovered plan only if its sources exist
+function setlink!(ctx::PlanContext, target::RecoPlan, name::Symbol, link, path::AbstractString, recovered::Bool)
+  (link isa AbstractDict && haskey(link, "fn") && haskey(link, "sources")) ||
+    throw(PlanError(path, "a link is a table with `fn` and `sources`"))
+  (link["fn"] isa String && link["sources"] isa AbstractVector && all(s -> s isa String, link["sources"])) ||
+    throw(PlanError(path, "`fn` of a link is a function name and `sources` a list of paths"))
+  isempty(link["sources"]) && throw(PlanError(path, "the link has no sources"))
+  fn = parsefunction(ctx, link["fn"], path)
+  sources = SourcePath[parsesource(s, path) for s in link["sources"]]
+  for s in sources
+    recovered && isnothing(resolvesource(target, s)) &&
+      throw(PlanError(path, "the source `$(sourcestring(s))` does not exist"))
+  end
+  properties(target)[name].link = PlanLink(fn, sources)
+  return nothing
+end
+
+########################################################################################################################
+# Recovery of plans of older package versions
+########################################################################################################################
+
+reportpath(path::AbstractString) = isempty(path) ? "the plan" : "`$path`"
+
+"""
+    SavedPlan(type::String, properties::Dict{String, Any}, links::Dict{String, Any} = Dict{String, Any}())
+
+A plan as the recovery hooks [`recovertype`](@ref AbstractImageReconstruction.recovertype) and
+[`recoverproperty`](@ref AbstractImageReconstruction.recoverproperty) get it within their data: `type` is the name of
+its type as written in the file, with its module path, `properties` its properties as plain data, and `links` its
+links as written in the file. A hook may move, copy or build a `SavedPlan`; wherever it puts one in the data it
+returns, the plan is loaded, and recovered again if its type does not resolve.
+"""
+struct SavedPlan
+  type::String
+  properties::Dict{String, Any}
+  links::Dict{String, Any}
+end
+SavedPlan(type::AbstractString, properties::AbstractDict) = SavedPlan(type, properties, Dict{String, Any}())
+
+"""
+    SavedValue(type::String, data)
+
+A value saved with its type, as the recovery hooks [`recovertype`](@ref AbstractImageReconstruction.recovertype) and
+[`recoverproperty`](@ref AbstractImageReconstruction.recoverproperty) get it within their data: `type` is the name of
+its type as written in the file, with its module path, and `data` the plain data of the value. A hook may move, copy
+or build a `SavedValue`; wherever it puts one in the data it returns, the value is loaded as `type`, and recovered
+again if `type` does not resolve.
+"""
+struct SavedValue
+  type::String
+  data::Any
+end
+
+# Data of the data `raw` of a file for the recovery hooks: plans as `SavedPlan`s, values with their type as
+# `SavedValue`s, without keys of AbstractImageReconstruction
+function plaindata(raw)
+  istagged(raw) && return SavedValue(raw["_type"], plaindata(raw["_value"]))
+  if raw isa AbstractDict && haskey(raw, "_type") && raw["_type"] isa String
+    links = get(raw, "_links", TomlTable())
+    return SavedPlan(raw["_type"], savedproperties(raw), links isa AbstractDict ? TomlTable(links) : TomlTable())
+  end
+  raw isa AbstractDict && return savedproperties(raw)
+  raw isa AbstractVector && return Any[plaindata(v) for v in raw]
+  return raw
+end
+savedproperties(raw::AbstractDict) =
+  TomlTable(string(k) => plaindata(v) for (k, v) in raw if !startswith(string(k), "_"))
+
+# Data of a file of the data `x` that a hook returned
+function rawdata(x)
+  x isa SavedValue && return TomlTable("_type" => x.type, "_value" => rawdata(x.data))
+  if x isa SavedPlan
+    table = rawdata(x.properties)
+    table["_type"] = x.type
+    isempty(x.links) || (table["_links"] = x.links)
+    return table
+  end
+  x isa AbstractDict && return TomlTable(string(k) => rawdata(v) for (k, v) in x)
+  x isa AbstractVector && return Any[rawdata(v) for v in x]
+  return x
+end
+
+# Type and data of a file, or a value, that `recovertype` gives for the type `name` that does not resolve; `plain` are
+# the properties of the plan or the value saved with the type. Throw `err` if it gives `nothing`.
+function recoveredtype(ctx::PlanContext, name::AbstractString, plain, err)
+  result = recovertype(ctx.modality, String(name), plain, ctx.version)
+  isnothing(result) && throw(err)
+  if result isa Pair && result.first isa Type
+    push!(ctx.recovered, "$(reportpath(ctx.path)): type `$name` recovered as $(result.first)")
+    return result.first => rawdata(result.second)
+  end
+  push!(ctx.recovered, "$(reportpath(ctx.path)): value of type `$name` recovered")
+  return result
+end
+
+# Name and raw data that `recoverproperty` gives for the property `k`, which type `T` does not have, or `nothing` to
+# leave it out
+function recoveredproperty(ctx::PlanContext, T, k::AbstractString, raw, available)
+  result = recoverproperty(ctx.modality, T, String(k), plaindata(raw), ctx.version)
+  if isnothing(result)
+    names = rankednames(Symbol(k), collect(available))
+    throw(PlanError(ctx.path, "property `$k` does not exist in RecoPlan{$(nameof(T))}" * availabletext(names),
+                    String.(names)))
+  end
+  if ismissing(result)
+    push!(ctx.recovered, "$(reportpath(ctx.path)): left out")
+    return nothing
+  end
+  (result isa Pair && result.first isa Union{AbstractString, Symbol} && Symbol(result.first) in available) ||
+    throw(PlanError(ctx.path, "`recoverproperty` returned neither `nothing`, `missing` nor a pair of a property " *
+                              "name of RecoPlan{$(nameof(T))} and its data"))
+  push!(ctx.recovered, "$(reportpath(ctx.path)): renamed to `$(result.first)`")
+  return Symbol(result.first) => rawdata(result.second)
 end
 
 ########################################################################################################################
@@ -572,7 +765,9 @@ end
 function plantable(plan::RecoPlan, style::AbstractPlanStyle)
   ctx = PlanContext(style)
   m = ctx.modality
-  table = TomlTable("modality" => modalityname(m), "format" => formatversion(m), "syntax" => SYNTAX)
+  table = TomlTable("modality" => modalityname(m), "syntax" => SYNTAX)
+  version = modalityversion(m)
+  isnothing(version) || (table["version"] = string(version))
   store = cachestore(plan)
   sizes = lock(() -> copy(store.sizes), store.lock)
   isempty(sizes) || (table["caches"] = TomlTable(string(k) => v for (k, v) in sizes))
@@ -588,8 +783,8 @@ from `plan` up to its root, see [`modality`](@ref AbstractImageReconstruction.mo
 
 ```toml
 modality = "Radon"
-format = 1          # of the modality (formatversion)
 syntax = 1          # of AbstractImageReconstruction
+version = "1.2.0"   # of the package of the modality
 
 [plan]
 _type = "OurRadonReco.DirectRadonAlgorithm"
@@ -603,6 +798,8 @@ _type = "OurRadonReco.DirectRadonAlgorithm"
         sources = ["frames"]
 ```
 
+- The header names the modality, the syntax of the file and the version of the package that defines the modality
+  type, if it has one (`pkgversion` of its module); see [`recovertype`](@ref AbstractImageReconstruction.recovertype).
 - Plans are tables with their type under `_type`: the module path from a registered module and the name, see
   [`PlanRegistry`](@ref). Missing properties are not written.
 - A derived property is saved as its link, a set property with a link as its value and its link. A link has the name
@@ -634,24 +831,31 @@ looked up in the modules of the registry of the modality and their submodules, e
 modules only, since links are computed while loading. Values are read as the declared type of their property with
 `StructUtils.lift` and the style.
 
-The header is checked first. A file of an older format of the modality is changed with
-[`migrate`](@ref AbstractImageReconstruction.migrate), one format after the other. Errors are
+The header is checked first. The version of the package of the modality in the header never stops loading: a plan
+of any version, older or newer than the installed one, is loaded as it is, and only types and properties that do not
+exist are passed, with the version, to [`recovertype`](@ref AbstractImageReconstruction.recovertype) and
+[`recoverproperty`](@ref AbstractImageReconstruction.recoverproperty) of the modality; one warning lists what they
+changed, and there is no warning otherwise. Errors are
 [`PlanError`](@ref)s with the path of the property: an unknown property, an unknown type or a type outside of
-the registered modules, a value of the wrong type, a file of another modality, a format or syntax newer than the
-package, a missing header.
+the registered modules that no hook recovers, a value of the wrong type, a file of another modality, a syntax newer
+than that of AbstractImageReconstruction, a missing header.
 """
 function loadPlan(file::AbstractString, style::AbstractPlanStyle)
   return open(io -> loadPlan(io, style), file)
 end
 loadPlan(io::IO, style::AbstractPlanStyle) = loadplan(TOML.parse(io), style)
 
+# Version of the package of the modality written to the file, `nothing` for a module outside of a package
+modalityversion(m::AbstractModality) = pkgversion(parentmodule(typeof(m)))
+
+# Check the header of a file for the modality `m` and return the version of the package of the file
 function checkheader(dict::AbstractDict, m::AbstractModality)
   name = modalityname(m)
-  if !any(k -> haskey(dict, k), HEADER_KEYS)
-    throw(PlanError("", "the file has no header (`modality`, `format`, `syntax`); plan files without a header " *
-                        "were written by older versions of AbstractImageReconstruction and cannot be loaded"))
+  if !haskey(dict, "modality") && !haskey(dict, "syntax")
+    throw(PlanError("", "the file has no header (`modality`, `syntax`); plan files without a header were written " *
+                        "by older versions of AbstractImageReconstruction and cannot be loaded"))
   end
-  for k in HEADER_KEYS
+  for k in ("modality", "syntax")
     haskey(dict, k) || throw(PlanError("", "the header of the file has no `$k`"))
   end
   dict["modality"] == name ||
@@ -660,28 +864,20 @@ function checkheader(dict::AbstractDict, m::AbstractModality)
   (syntax isa Integer && syntax >= 1) || throw(PlanError("", "invalid syntax version `$syntax`"))
   syntax <= SYNTAX || throw(PlanError("", "the file has syntax $syntax, newer than syntax $SYNTAX of this version " *
                                           "of AbstractImageReconstruction; update AbstractImageReconstruction"))
-  format = dict["format"]
-  (format isa Integer && format >= 1) || throw(PlanError("", "invalid format version `$format`"))
-  current = formatversion(m)
-  format <= current || throw(PlanError("", "the file has format $format, newer than format $current of $name; " *
-                                           "update the package of the modality"))
-  return format
+  haskey(dict, "version") || return nothing
+  version = dict["version"] isa String ? tryparse(VersionNumber, dict["version"]) : nothing
+  isnothing(version) && throw(PlanError("", "invalid version `$(dict["version"])` of the package of $name"))
+  return version
 end
 
 function loadplan(dict::AbstractDict, style::AbstractPlanStyle)
-  m = modality(style)
-  format = checkheader(dict, m)
-  for n in format:formatversion(m) - 1
-    dict = migrate(m, Val(n), dict)
-    dict isa AbstractDict || throw(PlanError("", "`migrate` from format $n of $(modalityname(m)) returned no table"))
-    dict["format"] = n + 1
-  end
+  version = checkheader(dict, modality(style))
   for k in keys(dict)
     k in FILE_KEYS || throw(PlanError("", "unknown entry `$k` in the file; entries: " *
                                           join(map(k -> "`$k`", FILE_KEYS), ", ")))
   end
   haskey(dict, "plan") || throw(PlanError("", "the file has no table `plan`"))
-  ctx = PlanContext(style)
+  ctx = PlanContext(style, version)
   plan = with(PLANCONTEXT => ctx) do
     plan = makeplan(ctx, dict["plan"])
     setlinks!(ctx, plan)
@@ -694,66 +890,9 @@ function loadplan(dict::AbstractDict, style::AbstractPlanStyle)
       cachesize!(plan, Symbol(name), n)
     end
   end
+  if !isempty(ctx.recovered)
+    @warn "Recovered a plan of version $(something(version, "unknown")) of the package of " *
+          "$(modalityname(ctx.modality)):\n" * join(map(r -> "  " * r, ctx.recovered), "\n")
+  end
   return plan
-end
-
-########################################################################################################################
-# Migration helpers
-########################################################################################################################
-
-function foreachtable(f, x)
-  if x isa AbstractDict
-    f(x)
-    foreach(v -> foreachtable(f, v), values(x))
-  elseif x isa AbstractVector
-    foreach(v -> foreachtable(f, v), x)
-  end
-  return nothing
-end
-
-function replacename(s::AbstractString, old::AbstractString, new::AbstractString)
-  return replace(s, Regex("(?<![\\w.\"])" * replace(old, r"([\\^$.|?*+()\[\]{}])" => s"\\\1") * "(?![\\w\"])") => new)
-end
-
-"""
-    renametype!(dict, old => new)
-
-Rename the type, function or module `old` to `new` in the dictionary `dict` of a plan file, for use in
-[`migrate`](@ref AbstractImageReconstruction.migrate). Names are written as in files, such as
-`"OurRadonReco.OldParameters"`. The name is changed wherever it occurs as a whole name in a string of the file: in
-`_type` entries, also as a parameter of another type (`"Vector{OurRadonReco.OldParameters}"`), in the functions of
-links, and in the string values of properties that hold a type or a function. The paths of link sources are not
-changed. Return `dict`.
-"""
-function renametype!(dict::AbstractDict, (old, new)::Pair{<:AbstractString, <:AbstractString})
-  rename(v) = v isa AbstractString ? replacename(v, old, new) : v
-  foreachtable(dict) do table
-    for (k, v) in collect(table)
-      if v isa AbstractString
-        table[k] = rename(v)
-      elseif v isa AbstractVector && k != "sources"
-        table[k] = map(rename, v)
-      end
-    end
-  end
-  return dict
-end
-
-"""
-    renameproperty!(dict, type, old => new)
-
-Rename the property `old` of the plans of type `type` (a name as in files, such as `"OurRadonReco.RadonParameters"`)
-to `new` in the dictionary `dict` of a plan file, for use in [`migrate`](@ref AbstractImageReconstruction.migrate).
-The value and the link of the property are renamed; sources of links that name the property are not changed. Return
-`dict`.
-"""
-function renameproperty!(dict::AbstractDict, type::AbstractString, (old, new)::Pair{<:AbstractString, <:AbstractString})
-  foreachtable(dict) do table
-    name = get(table, "_type", nothing)
-    name isa AbstractString && first(split(name, '{')) == type || return
-    haskey(table, old) && (table[new] = pop!(table, old))
-    links = get(table, "_links", nothing)
-    links isa AbstractDict && haskey(links, old) && (links[new] = pop!(links, old))
-  end
-  return dict
 end

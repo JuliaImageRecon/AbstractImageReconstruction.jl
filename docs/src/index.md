@@ -129,8 +129,9 @@ Optionally, `AbstractImageReconstruction.initstate(AlgorithmType, fields)` compu
 
 Save and load plans as TOML files of a modality:
 
-- `savePlan(io, plan, modality)` / `loadPlan(io, modality)`, with links, cache sizes and a format version
+- `savePlan(io, plan, modality)` / `loadPlan(io, modality)`, with links, cache sizes and the package version
 - Types are looked up in the registered modules of the modality only
+- Plans of older package versions load where the package recovers them with `recovertype` and `recoverproperty`
 - `StructUtils.lower` and `lift` of the modality or of a caller's style for custom values
 - Plans as templates in the registry of a modality: `plannames`, `RecoPlan(modality, name)`, `reconstruct(modality, name, data)`
 - See [Saving and Loading Plans](generated/howto/saving.md) and [Registering Plans](generated/howto/registering.md)

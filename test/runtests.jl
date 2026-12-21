@@ -121,5 +121,7 @@ end
   # Each in a testset of its own, so that an error while loading one does not skip the others
   @testset "m4_testtypes.jl" begin include("m4_testtypes.jl") end
   @testset "plan_files.jl" begin include("plan_files.jl") end
+  @testset "plan_roundtrip.jl" begin include("plan_roundtrip.jl") end
+  @testset "plan_recovery.jl" begin include("plan_recovery.jl") end
   @testset "modalities.jl" begin include("modalities.jl") end
 end

@@ -1,4 +1,4 @@
-# Plan files: format, values, links, caches, custom lower/lift, caller's styles, strictness and migration
+# Plan files: format, values, links, caches, custom lower/lift, caller's styles and strictness
 
 # Round trip of a single property of `M4Values`: all other properties stay missing
 function valueroundtrip(name::Symbol, value)
@@ -58,10 +58,9 @@ end
 @testset "Plan files" begin
   @testset "Header and plan table" begin
     text = savetext(m4_plan())
-    @test headlines(text) == ["modality = \"M4Mod\"", "format = 1", "syntax = 1"]
+    @test headlines(text, 2) == ["modality = \"M4Mod\"", "syntax = 1"]
     dict = TOML.parse(text)
     @test dict["modality"] == "M4Mod"
-    @test dict["format"] == 1
     @test dict["syntax"] == 1
     @test dict["plan"]["_type"] == m4name("M4Algo")
     @test dict["plan"]["pre"]["_type"] == m4name("M4Pre")
@@ -71,11 +70,8 @@ end
     # No tags of other formats
     @test !occursin("_module", text)
     @test !occursin("RecoPlan{", text)
-    # Default formatversion and modalityname
-    @test AIR.formatversion(M4Mod()) == 1
+    # Default modalityname
     @test AIR.modalityname(M4Mod()) == "M4Mod"
-    @test AIR.formatversion(M4MigMod()) == 3
-    @test TOML.parse(savetext(m4_plan(), M4MigMod()))["format"] == 3
   end
 
   @testset "A modality with its own name" begin
@@ -239,7 +235,7 @@ end
     @testset "Tags for Union, abstract, Any and free type parameters" begin
       plan = RecoPlan(M4Tagged; union = "u", maybe = M4Circle(2.0), shape = M4Square(3.0), any = :s, real = 1.5f0)
       d = savedict(plan)["plan"]
-      @test d["union"] == tagged("String", "u")
+      @test d["union"] == "u"
       @test d["maybe"] == circle(2.0)
       @test d["shape"] == square(3.0)
       @test d["any"] == tagged("Symbol", "s")
@@ -274,10 +270,10 @@ end
         pair = (M4Square(1.0), 2), any = Any[1, :a])
       d = savedict(plan)["plan"]
       @test d["shapes"] == [circle(1.0), square(2.0)]
-      @test d["reals"] == [tagged("Int64", 1), tagged("Float32", 2.5)]
-      @test d["pair"] == [square(1.0), tagged("Int64", 2)]
+      @test d["reals"] == [1, tagged("Float32", 2.5)]
+      @test d["pair"] == [square(1.0), 2]
       # A vector as a value of `Any`: the vector tagged, its elements by its element type
-      @test d["any"]["_value"] == [tagged("Int64", 1), tagged("Symbol", "a")]
+      @test d["any"]["_value"] == [1, tagged("Symbol", "a")]
       loaded = roundtrip(plan)
       for name in (:shapes, :reals, :pair, :any)
         @test sametyped(getproperty(loaded, name), getproperty(plan, name))
@@ -300,9 +296,7 @@ end
 
     @testset "Untagged values of non-concrete properties" begin
       base = savedict(RecoPlan(M4Tagged; circle = M4Circle(1.0)))
-      cases = (("window", "hann"), ("union", 3), ("maybe", Dict{String, Any}()), ("shape", Dict("a" => 1.0)),
-               ("any", "abc"), ("real", 1.5))
-      for (name, raw) in cases
+      for (name, raw) in (("maybe", Dict{String, Any}()), ("shape", Dict("a" => 1.0)))
         d = deepcopy(base)
         d["plan"][name] = raw
         err = caught(() -> loadtext(tomltext(d)))
@@ -363,7 +357,6 @@ end
       file = joinpath(M4_LOSSY_DIR, "lossy.toml")
       lossytext(content) = """
         modality = "M4Lossy"
-        format = 1
         syntax = 1
 
         [plan]
@@ -671,17 +664,14 @@ end
       @test occursin("M4Mod", errtext(err))
     end
 
-    @testset "Format newer than the package" begin
-      err = loaderror(edited(d -> d["format"] = 2))
-      @test err isa PlanError
-      @test occursin("format", lowercase(errtext(err)))
+    @testset "Syntax newer than the package" begin
       err = loaderror(edited(d -> d["syntax"] = 99))
       @test err isa PlanError
       @test occursin("syntax", lowercase(errtext(err)))
     end
 
     @testset "Missing header" begin
-      for key in ("modality", "format", "syntax")
+      for key in ("modality", "syntax")
         err = loaderror(edited(d -> delete!(d, key)))
         @test err isa PlanError
         @test occursin(key, errtext(err))
@@ -710,67 +700,5 @@ end
       err = loaderror(edited(d -> delete!(d, "plan")))
       @test err isa PlanError
     end
-  end
-
-  @testset "Migration" begin
-    # Format 1: the preprocessing type was `M4OldPre` with the property `nframes`
-    # Format 2: the type is `M4Pre`, the property still `nframes`
-    # Format 3: the property is `frames`
-    old = m4name("M4OldPre")
-    new = m4name("M4Pre")
-    @eval function AIR.migrate(::M4MigMod, ::Val{1}, dict)
-      push!(M4_MIGRATIONS, 1)
-      AIR.renametype!(dict, $old => $new)
-      return dict
-    end
-    @eval function AIR.migrate(::M4MigMod, ::Val{2}, dict)
-      push!(M4_MIGRATIONS, 2)
-      AIR.renameproperty!(dict, $new, "nframes" => "frames")
-      return dict
-    end
-    current = savedict(m4_plan(), M4MigMod())
-    @test current["format"] == 3
-    function version(n)
-      d = deepcopy(current)
-      d["format"] = n
-      pre = d["plan"]["pre"]
-      if n <= 2
-        pre["nframes"] = pop!(pre, "frames")
-      end
-      if n == 1
-        pre["_type"] = old
-      end
-      return tomltext(d)
-    end
-    for (n, calls) in ((1, [1, 2]), (2, [2]), (3, Int[]))
-      empty!(M4_MIGRATIONS)
-      loaded = loadtext(version(n), M4MigMod())
-      @test M4_MIGRATIONS == calls
-      @test loaded.pre isa RecoPlan{M4Pre}
-      @test loaded.pre.frames == [1, 2, 3]
-      @test loaded.pre.numAverages == 2
-      @test savedict(loaded, M4MigMod()) == current
-    end
-    # A format newer than the modality's
-    err = caught(() -> loadtext(version(3) |> t -> replace(t, "format = 3" => "format = 4"), M4MigMod()))
-    @test err isa PlanError
-    # The helpers on nested plans and vectors of parameters
-    steps = M4Steps(steps = AbstractM4Params[M4Pre(frames = [1]), M4Pre(frames = [2])])
-    d = savedict(toPlan(M4ParamAlgo(params = steps)))
-    for s in d["plan"]["params"]["steps"]
-      s["_type"] = old
-      s["nframes"] = pop!(s, "frames")
-    end
-    AIR.renametype!(d, old => new)
-    AIR.renameproperty!(d, new, "nframes" => "frames")
-    loaded = loadtext(tomltext(d))
-    @test getpath(loaded, "params.steps[1].frames") == [1]
-    @test getpath(loaded, "params.steps[2].frames") == [2]
-    # renameproperty! touches only tables of the given type
-    d = savedict(toPlan(M4ParamAlgo(params = M4Steps(steps = AbstractM4Params[M4Pre(), M4SolverA()]))))
-    AIR.renameproperty!(d, m4name("M4SolverA"), "iterations" => "its")
-    @test haskey(d["plan"]["params"]["steps"][2], "its")
-    @test !haskey(d["plan"]["params"]["steps"][2], "iterations")
-    @test haskey(d["plan"]["params"]["steps"][1], "numAverages")
   end
 end

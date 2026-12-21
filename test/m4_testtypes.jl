@@ -220,13 +220,6 @@ function StructUtils.lift(::M4Mod, ::Type{T}, source::AbstractDict) where {T <: 
   return StructUtils.make(M4Mod(), T, source)
 end
 
-# A modality with three format versions for the migration tests
-struct M4MigMod <: AbstractModality end
-const M4_MIG_REGISTRY = AIR.PlanRegistry(paths = String[], modules = [M4Types])
-AIR.registry(::M4MigMod) = M4_MIG_REGISTRY
-AIR.formatversion(::M4MigMod) = 3
-const M4_MIGRATIONS = Int[]
-
 # A modality whose `lower` of `M4Box` writes its content as a string, for testplans
 struct M4Lossy <: AbstractModality end
 const M4_LOSSY_DIR = mktempdir()

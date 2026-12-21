@@ -5,7 +5,7 @@ include("../../literate/example/example_include_all.jl") #hide
 # of its properties, not the binary representation of the algorithm. A plan loaded from a file is built with the
 # keyword constructors of the package, so the file stays usable as long as the keywords do. Plans are saved for a
 # modality, here the modality `Radon` of the example package (see the interface of the example): the modality
-# names the file, gives its format version and holds the modules whose types the file may contain.
+# names the file and holds the modules whose types the file may contain.
 
 # ## Saving and loading a plan
 # We save a direct reconstruction of the example. `savePlan` takes a file name or an `IO`, the plan and the modality;
@@ -15,10 +15,11 @@ reco = RadonFilteredBackprojectionParameters(; angles = angles[1:4], shape, wind
 plan = toPlan(DirectRadonAlgorithm(; pre, reco))
 savePlan(stdout, plan, Radon())
 
-# The header gives the modality, the format version of the modality's files and the syntax version of
-# AbstractImageReconstruction. Each plan is a table with its type under `_type`, written with the module path from a
-# module of the registry of the modality. Properties that are missing are not written, so a plan cleared with
-# `clear!` is a template:
+# The header gives the modality and the syntax version of AbstractImageReconstruction. For a modality defined in a
+# package, it also gives the version of that package (`version = "1.2.0"`); the example package of these pages is a
+# module without a package, so its files have none. Each plan is a table with its type under `_type`, written with
+# the module path from a module of the registry of the modality. Properties that are missing are not written, so a
+# plan cleared with `clear!` is a template:
 clear!(plan)
 savePlan(stdout, plan, Radon())
 
@@ -44,10 +45,12 @@ loaded.reco.angles == reco.angles
 # A value is read as the declared type of its property. If that type does not determine the concrete type of the
 # value, as for a `Union`, an abstract type, `Any` or a free type parameter, AbstractImageReconstruction saves the
 # type with the value, as a table of `_type` and `_value`, and calls `lift` with that type; elements of vectors and
-# tuples likewise with their declared element type. Keys that start with `_` belong to AbstractImageReconstruction:
-# `lower` and `lift` see the value only. The example package saves the regularization terms of the iterative
-# reconstruction, structs of RegularizedLeastSquares, with its own methods (see the iterative reconstruction of the
-# example). The vector `reg` has an abstract element type, so each term is saved with its type:
+# tuples likewise with their declared element type. Values whose plain data is read as their type anyway are written
+# without it: types and functions by their name, and `Int64`, `Float64`, `Bool` and `String` values, except a string
+# that names a type or function of the declared type. Keys that start with `_` belong to
+# AbstractImageReconstruction: `lower` and `lift` see the value only. The example package saves the regularization
+# terms of the iterative reconstruction, structs of RegularizedLeastSquares, with its own methods (see the iterative
+# reconstruction of the example). The vector `reg` has an abstract element type, so each term is saved with its type:
 plan = RecoPlan(IterativeRadonReconstructionParameters; solver = CGNR, iterations = 10,
   reg = [L2Regularization(0.001), PositiveRegularization()], shape)
 savePlan(stdout, plan, Radon())
@@ -147,11 +150,10 @@ loaded.geometry.direction ≈ reco.geometry.direction && loaded.geometry.u ≈ r
 # ## Checking files
 # Loading checks the file strictly. Errors are `PlanError`s with the path of the property: an unknown property, an
 # unknown type or a type outside of the registered modules, a value of the wrong type or without the type that its
-# property needs, a file of another modality, a format newer than the package, and a missing header. For example, a
-# misspelled property:
+# property needs, a file of another modality, a syntax newer than that of AbstractImageReconstruction, and a missing
+# header. For example, a misspelled property:
 text = """
 modality = "Radon"
-format = 1
 syntax = 1
 
 [plan]
@@ -174,8 +176,8 @@ end
 # ## Using a caller's style
 # A caller of a package, such as a reconstruction server, may need to save or load some values differently. It defines
 # its own style, a subtype of `AbstractPlanStyle` with a modality. `lower` and `lift` methods that the style does not
-# define fall back to those of the modality, then to those of AbstractImageReconstruction. The header, the format and
-# `migrate` come from the modality, so the files are the same with either style.
+# define fall back to those of the modality, then to those of AbstractImageReconstruction. The header and the hooks
+# that recover older plans come from the modality, so the files are the same with either style.
 
 # As an example, a preprocessing step reads sinograms from a file, which is saved by its path and an id of its
 # content:
@@ -196,7 +198,9 @@ using .SinogramFiles
 addmodule!(Radon(), SinogramFiles)
 
 # The modality saves the file with its path and id. Its fields describe it, so StructUtils converts it to a dictionary
-# of its fields and back, also for fields that are structs themselves:
+# of its fields and back, also for fields that are structs themselves. `lift` reads back every field value that
+# AbstractImageReconstruction writes by itself, such as `nothing`, numbers, strings, types and named functions, also in
+# fields of a `Union` or abstract type:
 StructUtils.lower(::Radon, file::SinogramFile) = StructUtils.make(Dict{String, Any}, file)
 StructUtils.lift(::Radon, ::Type{T}, source::AbstractDict) where {T <: SinogramFile} =
   StructUtils.make(Radon(), T, source)
@@ -222,27 +226,48 @@ loadPlan(io, server).file
 seekstart(io)
 loadPlan(io, Radon()).file
 
-# ## Migrating plan files
-# When a package renames a type or a property, its plan files change. The package then increases the format version
-# of its modality with `formatversion` and defines `migrate` from the previous version. `migrate` changes the parsed
-# TOML before any type is looked up; files are migrated one version after the other. The helpers `renametype!` and
-# `renameproperty!` cover the usual changes. Say format 1 had a parameter `RadonFramesParameters` with a property
-# `averages`:
+# ## Loading plans of older package versions
+# Versions of a package rename or remove types and properties. The version in the header never stops loading: a plan
+# of any version, older or newer than the installed one, is loaded as it is, which works for most plans, since they
+# set few properties. Only for a type or property that does not exist does loading call two hooks of the modality,
+# which get the version of the package from the header of the file (`nothing` if it has none) and the data as plain
+# data, without the keys of AbstractImageReconstruction. Nested plans and values saved with their type are
+# `SavedPlan`s and `SavedValue`s, with their type names as written in the file; a hook may move, copy or build them,
+# and they keep their types wherever it puts them:
+#
+# - `recovertype(m, name, properties, version)` for a type that does not resolve, of a plan or of a value saved with
+#   its type, with `name` as written in the file, with its module path. It returns `NewType => properties2`, a value
+#   (for a value saved with its type) or `nothing`.
+# - `recoverproperty(m, T, name, data, version)` for a property that the plan type `T` does not have. It returns
+#   `newname => data2` to rename the property, `missing` to leave it out, or `nothing`.
+#
+# The defaults return `nothing`, so files stay checked strictly. Say version 0.5 of the example package had a parameter
+# `RadonFramesParameters` with the properties `averages` and `comment`, and the installed version has
+# `RadonPreprocessingParameters` with `numAverages` and without a comment:
 const AIR = AbstractImageReconstruction
-AIR.formatversion(::Radon) = 2
-function AIR.migrate(::Radon, ::Val{1}, dict)
-  AIR.renametype!(dict, "OurRadonReco.RadonFramesParameters" => "OurRadonReco.RadonPreprocessingParameters")
-  return AIR.renameproperty!(dict, "OurRadonReco.RadonPreprocessingParameters", "averages" => "numAverages")
+function AIR.recovertype(::Radon, name::String, properties, version)
+  name == "OurRadonReco.RadonFramesParameters" || return nothing
+  return RadonPreprocessingParameters => properties
+end
+function AIR.recoverproperty(::Radon, ::Type{<:RadonPreprocessingParameters}, name::String, data, version)
+  name == "averages" && return "numAverages" => data
+  name == "comment" && return missing
+  return nothing
 end
 text = """
 modality = "Radon"
-format = 1
 syntax = 1
+version = "0.5.0"
 
 [plan]
 _type = "OurRadonReco.RadonFramesParameters"
 averages = 2
+comment = "first scan"
 """
 loadPlan(IOBuffer(text), Radon())
 
-# A file of a newer format than the package is an error that asks to update the package.
+# The type is recovered first, then the properties of the new type; nested plans are recovered in the same way, and
+# one warning lists what the hooks changed. Links of a recovered plan are kept if their sources still exist; links
+# whose sources no longer exist are dropped and listed in the warning. A property renamed within a recovered type is
+# renamed in `recovertype` or by `recoverproperty` for the new type. Values
+# that only changed their shape need no hook: the `lift` method of the modality sees their plain data.

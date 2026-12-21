@@ -135,10 +135,10 @@ AbstractImageReconstruction.loadPlan
 AbstractImageReconstruction.AbstractPlanStyle
 AbstractImageReconstruction.StructUtils.lower(::AbstractImageReconstruction.AbstractPlanStyle, ::Any)
 AbstractImageReconstruction.StructUtils.lift(::AbstractImageReconstruction.AbstractPlanStyle, ::Type{T}, ::Any) where {T}
-AbstractImageReconstruction.formatversion
-AbstractImageReconstruction.migrate
-AbstractImageReconstruction.renametype!
-AbstractImageReconstruction.renameproperty!
+AbstractImageReconstruction.recovertype
+AbstractImageReconstruction.recoverproperty
+AbstractImageReconstruction.SavedPlan
+AbstractImageReconstruction.SavedValue
 ```
 
 ## Miscellaneous

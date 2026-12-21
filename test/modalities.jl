@@ -15,7 +15,7 @@ m4opcalls(f) = (before = M4_OPCALLS[]; f(); M4_OPCALLS[] - before)
     @test issetequal(names, ["direct", "shared"])
     @test all(n -> n isa AbstractString, names)
     # A registry without paths
-    @test isempty(AIR.plannames(M4MigMod()))
+    @test isempty(AIR.plannames(M4BaseMod()))
   end
 
   @testset "Loading by name and by path" begin
@@ -98,8 +98,7 @@ m4opcalls(f) = (before = M4_OPCALLS[]; f(); M4_OPCALLS[] - before)
     @test savedict(loaded)["plan"]["solver"]["_type"] == solverc
     @test M4Extra.M4SolverC in AIR.options(plan, "solver")
     # Only for this modality
-    @test caught(() -> loadtext(replace(text, "\"M4Mod\"" => "\"M4MigMod\"", "format = 1" => "format = 3"),
-      M4MigMod())) isa PlanError
+    @test caught(() -> loadtext(replace(text, "\"M4Mod\"" => "\"named-modality\""), M4Named())) isa PlanError
   end
 
   @testset "Options" begin
@@ -175,6 +174,6 @@ m4opcalls(f) = (before = M4_OPCALLS[]; f(); M4_OPCALLS[] - before)
 
   @testset "testplans" begin
     @test isnothing(caught(() -> AIR.testplans(M4Mod())))
-    @test isnothing(caught(() -> AIR.testplans(M4MigMod())))
+    @test isnothing(caught(() -> AIR.testplans(M4BaseMod())))
   end
 end

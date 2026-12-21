@@ -1,5 +1,4 @@
 modality = "Radon"
-format = 1
 syntax = 1
 
 [plan]
