@@ -24,16 +24,17 @@ end
 
 # The regularization terms are structs of RegularizedLeastSquares. Plan files hold values that the modality knows how to
 # write, so our modality `Radon` saves the terms with `lower` and reads them with `lift`. The fields describe each term,
-# so StructUtils converts a term to a dictionary of its fields and back. The constructors of RegularizedLeastSquares
-# take the fields without the type parameters, hence the type without its parameters in `lift`. `StructUtils.make`
-# builds a type without fields, such as `PositiveRegularization`, by calling `lift`, so `lift` returns `T()` for such a
-# type itself:
+# so StructUtils converts a term to a dictionary of its fields and back. `StructUtils.make` builds a type without
+# fields, such as `PositiveRegularization`, by calling `lift`, so `lift` returns `T()` for such a type itself:
 using AbstractImageReconstruction.StructUtils
 StructUtils.lower(::Radon, reg::AbstractRegularization) = StructUtils.make(Dict{String, Any}, reg)
 function StructUtils.lift(::Radon, ::Type{T}, source::AbstractDict) where {T <: AbstractRegularization}
   Base.issingletontype(T) && return T(), source
-  return StructUtils.make(Radon(), Base.typename(T).wrapper, source)
+  return StructUtils.make(Radon(), T, source)
 end
+# `StructUtils.make` calls the type it gets, here `L2Regularization{Float64}`, with the fields. `L2Regularization` only
+# has a constructor without type parameters, so it gets its own `lift`, which calls that constructor:
+StructUtils.lift(::Radon, ::Type{<:L2Regularization}, source::AbstractDict) = L2Regularization(source["λ"]), source
 # Since `reg` has an abstract element type, AbstractImageReconstruction saves the type of each term with it and calls
 # `lift` with that type.
 

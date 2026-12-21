@@ -276,7 +276,9 @@ Every value that these defaults write, the defaults of
 and as a field of a struct saved by its fields with `StructUtils.make(Dict{String, Any}, x)` and
 `StructUtils.make(style, T, source)`. Methods of a modality keep the same rule: `lift` reads what `lower` writes.
 Fields of such a struct are written without types; a field of an abstract type whose value is of another kind, such as
-an `Int32` or a struct, needs a `lift` method of the modality for the type of that field.
+an `Int32` or a struct, needs a `lift` method of the modality for the type of that field. A struct whose
+constructors do not fit `StructUtils.make`, which calls `T` with the values of the fields, gets its own `lift` method
+of the modality that builds it.
 
 [`savePlan`](@ref) throws an `ArgumentError` that names the property for a value without a method.
 """

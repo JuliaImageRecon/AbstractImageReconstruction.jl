@@ -207,6 +207,12 @@ StructUtils.lift(::Radon, ::Type{T}, source::AbstractDict) where {T <: SinogramF
 plan = RecoPlan(SinogramFileParameters; file = SinogramFile("/data/scan_1.h5", "c0ffee"))
 savePlan(stdout, plan, Radon())
 
+# `StructUtils.make` calls the type it gets, with its type parameters, with the values of the fields. A type whose
+# constructors do not fit this, or that needs any other handling, gets its own `lift` method of the modality for
+# `Type{<:ThatType}`. The example package does so for `L2Regularization` of RegularizedLeastSquares, which only has a
+# constructor without type parameters:
+StructUtils.lift(::Radon, ::Type{<:L2Regularization}, source::AbstractDict) = L2Regularization(source["λ"]), source
+
 # A server keeps its files elsewhere and finds them by their id. Its style lifts the file from the id:
 struct ServerStyle <: AbstractPlanStyle
   modality::Radon
