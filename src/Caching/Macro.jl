@@ -40,17 +40,17 @@ its result without caching.
 The default key of a step consists of the parameters, `algorithmtype` of the algorithm and all inputs; the key of a
 call of the function and all arguments. Keys are compared with `isequal`. Each value enters the key by the first of:
 
-1. Its origin: an array that a cache of the same store computed, also inside tuples, named tuples and struct fields of
-   a result up to a depth of 3, enters with the key of that result. The array itself is not read. A copy, view or other
-   derived array has no origin. An input array that a result returns keeps its own key entry and gets no origin.
+1. Its origin: a mutable array that a cache of the same store computed, also inside tuples, named tuples, struct
+   fields and immutable arrays such as `SparseMatrixCSC` or `Transpose` of a result up to a depth of 3, enters with the
+   key of that result. The array itself is not read. A copy or other derived array has no origin. An input array that a result returns keeps its own key entry and gets no origin.
    Arrays computed after
    [`empty!`](@ref Base.empty!(::Union{CacheStore, AbstractImageReconstructionAlgorithm}, ::Symbol)) or
    [`emptycaches!`](@ref) of their store have new origins. Origins of `:algorithm` caches are used only within the
    same algorithm, origins of `:shared` caches in all caches of the run.
 2. [`cachekey`](@ref AbstractImageReconstruction.cachekey) of the value, defined by packages.
 3. Defaults: numbers, strings, symbols, types, `nothing`, `missing` and named functions by value; tuples, named
-   tuples, immutable structs, closures and parameters by their type and fields; algorithms by their type and visible
-   fields; arrays of bits types up to 1 MiB by element type, size and a SHA-256 digest; other arrays up to 1 MiB by
+   tuples, immutable structs and arrays, closures and parameters by their type and fields; algorithms by their type
+   and visible fields; mutable arrays of bits types up to 1 MiB by element type, size and a SHA-256 digest; other arrays up to 1 MiB by
    element type, size and their elements. Larger arrays and other mutable values throw an `ArgumentError` that names
    the cache and the argument. [`byidentity`](@ref) and [`bycontents`](@ref) select the identity or the full contents
    of a value instead.

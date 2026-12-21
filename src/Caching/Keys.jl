@@ -151,6 +151,8 @@ end
 defaultentry(kc::KeyContext, x::AbstractRange, depth) = fieldsentry(kc, x, depth)
 
 function defaultentry(kc::KeyContext, x::AbstractArray, depth)
+  # Immutable arrays, such as `SparseMatrixCSC`, `Transpose` or views, by their fields: arrays in them find origins
+  ismutable(x) || return fieldsentry(kc, x, depth)
   T = eltype(x)
   if isbitstype(T)
     nbytes = length(x) * sizeof(T)

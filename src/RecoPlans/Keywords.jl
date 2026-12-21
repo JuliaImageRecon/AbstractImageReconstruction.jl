@@ -18,9 +18,11 @@ keys, or as one name and value.
   another place, or given for two keywords, is an error; give a `copy`. If several properties of the name take the
   plan, the first one gets the plan (the one that holds it already, if any) and the others get copies.
 - The order of the keywords does not matter: first values that are plans or parameters are set, then flat values, then
-  nested ones, level by level. So the more specific keyword wins.
-- A name that exists nowhere in the tree is an error that suggests similar names. A value that fits none of the
-  properties of that name is an error; properties that the value does not fit are skipped.
+  nested ones, level by level. So the more specific keyword wins, and names are looked up in the tree that the plans
+  and parameters give.
+- A name that exists nowhere in the tree is skipped with a warning that suggests similar names, so that one set of
+  keywords can serve several plans. A value that fits none of the properties of its name is an error; properties that
+  the value does not fit are skipped.
 
 All keywords are checked before the first one is set: on an error, a [`PlanError`](@ref), nothing changes. Listeners are
 notified once all keywords are set.
@@ -48,7 +50,7 @@ function applykeywords!(plan::RecoPlan, kws, deep::Bool, trial::Bool)
     scopes = RecoPlan[plan]
     applyplans!(changes, scopes, kws, deep, trial)
     for depth in 1:keyworddepth(kws)
-      applyvalues!(changes, scopes, kws, deep, depth, 1)
+      applyvalues!(changes, scopes, kws, deep, trial, depth, 1)
     end
   end
   return plan
@@ -82,6 +84,13 @@ function allnames(scopes::Vector{RecoPlan}, deep::Bool)
   return unique(names)
 end
 
+# In `setAll!` an unknown name is a warning, in `RecoPlan(T; kwargs...)` an error, as for other constructors
+function skipunknown(scopes, name, deep, trial)
+  deep || throw(unknownname(scopes, name, deep))
+  trial || @warn "The keyword `$name` is skipped: $(unknownname(scopes, name, deep).cause)"
+  return nothing
+end
+
 function unknownname(scopes, name, deep)
   similar = similarnames(name, allnames(scopes, deep))
   where = isnothing(parent(first(scopes))) ? "the plan" : "`$(pathto(first(scopes)))`"
@@ -107,9 +116,9 @@ end
 
 function applyplans!(changes::Changes, scopes::Vector{RecoPlan}, kws, deep::Bool, trial::Bool)
   for (k, v) in kws
-    ms = matches(scopes, k, deep)
-    isempty(ms) && throw(unknownname(scopes, k, deep))
     isplankeyword(v) || continue
+    ms = matches(scopes, k, deep)
+    isempty(ms) && (skipunknown(scopes, k, deep, trial); continue)
     used = Ref(false)
     given = planvalue(v)
     # A plan given for the property that holds it stays there
@@ -130,6 +139,8 @@ function applyplans!(changes::Changes, scopes::Vector{RecoPlan}, kws, deep::Bool
   for (k, v) in kws
     v isa NamedTuple || continue
     ms = matches(scopes, k, deep)
+    # Unknown names are reported with the values
+    isempty(ms) && continue
     subs = RecoPlan[properties(p)[n].set for (p, n) in ms if properties(p)[n].set isa RecoPlan]
     others = [(p, n) for (p, n) in ms if !(properties(p)[n].set isa RecoPlan)]
     if isempty(subs) && !any(((p, n),) -> acceptsvalue(p, n, v), others)
@@ -142,13 +153,18 @@ function applyplans!(changes::Changes, scopes::Vector{RecoPlan}, kws, deep::Bool
   return changes
 end
 
-function applyvalues!(changes::Changes, scopes::Vector{RecoPlan}, kws, deep::Bool, depth::Int, level::Int)
+function applyvalues!(changes::Changes, scopes::Vector{RecoPlan}, kws, deep::Bool, trial::Bool, depth::Int,
+                      level::Int)
   for (k, v) in kws
     isplankeyword(v) && continue
     ms = matches(scopes, k, deep)
+    if isempty(ms)
+      level == depth && skipunknown(scopes, k, deep, trial)
+      continue
+    end
     if v isa NamedTuple && level < depth
       subs = RecoPlan[properties(p)[n].set for (p, n) in ms if properties(p)[n].set isa RecoPlan]
-      isempty(subs) || applyvalues!(changes, subs, keywordpairs(v), deep, depth, level + 1)
+      isempty(subs) || applyvalues!(changes, subs, keywordpairs(v), deep, trial, depth, level + 1)
     elseif level == depth
       count = 0
       for (p, n) in ms

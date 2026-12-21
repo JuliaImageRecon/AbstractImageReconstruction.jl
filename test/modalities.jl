@@ -51,9 +51,8 @@ m4opcalls(f) = (before = M4_OPCALLS[]; f(); M4_OPCALLS[] - before)
     plan = RecoPlan(M4Mod(), "direct"; solver = M4SolverB(iterations = 1))
     @test plan.solver isa RecoPlan{M4SolverB}
     # Errors of keywords
-    err = caught(() -> RecoPlan(M4Mod(), "direct"; iteratoins = 9))
-    @test err isa PlanError
-    @test hasname(err, "iterations")
+    plan = @test_logs (:warn, r"`iteratoins` is skipped.*`iterations`") RecoPlan(M4Mod(), "direct"; iteratoins = 9)
+    @test isequal(plan.solver.iterations, RecoPlan(M4Mod(), "direct").solver.iterations)
     @test caught(() -> RecoPlan(M4Mod(), "direct"; scale = "high")) isa PlanError
   end
 

@@ -154,10 +154,9 @@ skiporigins(x) = isbits(x) || x isa Union{AbstractString, Symbol, Type, Module, 
 
 # Arrays in a result get origins, except the inputs that a result passes on: their key entries stay as they are
 function recordorigins!(store::CacheStore, name::Symbol, key::Tuple, value, path::Tuple, depth::Int, inputs)
-  if value isa AbstractArray
-    if ismutable(value) && !any(x -> x === value, inputs)
-      recordorigin!(store, value, OriginEntry(name, store.generation, key, path))
-    end
+  # Immutable arrays, such as `SparseMatrixCSC`, `Transpose` or views, hold their data in fields, which get origins
+  if value isa AbstractArray && ismutable(value)
+    any(x -> x === value, inputs) || recordorigin!(store, value, OriginEntry(name, store.generation, key, path))
     return nothing
   end
   (depth >= ORIGIN_DEPTH || skiporigins(value)) && return nothing
@@ -176,8 +175,8 @@ function inputarrays(values::Tuple)
 end
 
 function collectarrays!(arrays::Vector{Any}, value, depth::Int)
-  if value isa AbstractArray
-    ismutable(value) && push!(arrays, value)
+  if value isa AbstractArray && ismutable(value)
+    push!(arrays, value)
     return arrays
   end
   value isa Union{ByIdentity, ByContents} && return collectarrays!(arrays, value.value, depth)

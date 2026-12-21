@@ -129,23 +129,27 @@
   end
 
   @testset "Unknown names" begin
+    # Skipped with a warning that suggests similar names; the other keywords are set
+    plan = pt_twostep()
+    @test_logs (:warn, r"`iteration` is skipped.*`iterations`") setAll!(plan; iteration = 3, scale = 2.0)
+    @test plan.scale == 2.0
+    @test plan.first.solver.iterations != 3
+
     plan = pt_twostep()
     before = snapshot(plan)
-    err = caught(() -> setAll!(plan; iteration = 3))
-    @test err isa PlanError
-    @test occursin("iteration", errtext(err))
-    # Similar names are suggested
-    @test occursin("iterations", errtext(err))
-    @test isequal(snapshot(plan), before)
-
-    err = caught(() -> setAll!(plan; second = (; numAverage = 3)))
-    @test err isa PlanError
-    @test occursin("numAverages", errtext(err))
+    @test_logs (:warn, r"`numAverage` is skipped.*`numAverages`") setAll!(plan; second = (; numAverage = 3))
     @test isequal(snapshot(plan), before)
 
     # A name that exists only outside the subtree of a nested keyword
-    @test caught(() -> setAll!(plan; first = (; pre = (; iterations = 3)))) isa PlanError
+    @test_logs (:warn, r"`iterations` is skipped") setAll!(plan; first = (; pre = (; iterations = 3)))
     @test isequal(snapshot(plan), before)
+
+    # A name of a step that another keyword replaces, in either order
+    for kws in ((; pre = PtLabelInt(), numAverages = 2), (; numAverages = 2, pre = PtLabelInt()))
+      algo = RecoPlan(PtAlgo; pre = RecoPlan(PtPre), solver = RecoPlan(PtSolver))
+      @test_logs (:warn, r"`numAverages` is skipped") setAll!(algo; kws...)
+      @test algo.pre isa RecoPlan{PtLabelInt}
+    end
   end
 
   @testset "Values that fit no property" begin
@@ -179,7 +183,6 @@
     old_first = plan.first
     for kwargs in ((; scale = 9.0, iterations = "x"),
                    (; iterations = "x", scale = 9.0),
-                   (; scale = 9.0, doesntExist = 1),
                    (; first = pt_plan(iterations = 1), second = (; reg = "x")),
                    (; numAverages = 3, second = (; pre = (; numAverages = "x"))))
       @test caught(() -> setAll!(plan; kwargs...)) isa PlanError
@@ -204,7 +207,7 @@
     @test plan.first.solver.iterations == 30
     @test plan.second.solver.iterations == 3
     before = snapshot(plan)
-    @test caught(() -> setAll!(plan, Dict("iteration" => 1))) isa PlanError
+    @test_logs (:warn, r"`iteration` is skipped") setAll!(plan, Dict("iteration" => 1))
     @test caught(() -> setAll!(plan, Dict(:scale => 1.0, :iterations => "x"))) isa PlanError
     @test isequal(snapshot(plan), before)
   end

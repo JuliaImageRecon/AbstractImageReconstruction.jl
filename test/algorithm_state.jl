@@ -101,7 +101,7 @@ state_key_work(algo) = (STATE_KEY_CALLS[] += 1; algo.offset)
     @test_throws Exception (plan.scaled = 1)
     @test getpath(plan, "offset") == 2
     @test_throws PlanError getpath(plan, "scaled")
-    @test_throws PlanError setAll!(plan; scaled = 1)
+    @test_logs (:warn, r"`scaled` is skipped") setAll!(plan; scaled = 1)
     @test plan.offset == 2
     io = IOBuffer()
     savePlan(io, plan, StateMod())

@@ -255,6 +255,8 @@ const CACHE_BIG = 2^18 + 1 # Float64 elements: more than 2 MiB
 make_big(n) = (tick!(:makebig); fill(Float64(n), CACHE_BIG))
 use_big(S) = (tick!(:usebig); sum(S))
 use_big2(S) = (tick!(:usebig2); sum(S))
+# A result in an immutable wrapper, as `transpose` gives it
+make_wrapped(n) = (tick!(:makewrapped); transpose(fill(Float64(n), CACHE_BIG)))
 use_holder(h) = (tick!(:usebig); sum(h.S))
 make_pair(n) = (tick!(:makepair); (fill(Float64(n), CACHE_BIG), n))
 struct CacheHolder
@@ -1061,6 +1063,16 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       @test ticks(:makeholder) == 1
       @test ticks(:makenested) == 1
       @test ticks(:usebig) == 4
+    end
+
+    @testset "Arrays in immutable wrappers" begin
+      reset_ticks!()
+      plan, algo = planned()
+      for _ in 1:2
+        @test inrun(algo, () -> @cached :shared use_big(@cached :shared make_wrapped(2))) == 2 * CACHE_BIG
+      end
+      @test ticks(:makewrapped) == 1
+      @test ticks(:usebig) == 1
     end
 
     @testset "A copy has no origin" begin
