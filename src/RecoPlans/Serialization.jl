@@ -111,6 +111,11 @@ end
 function paramstring(ctx::PlanContext, p, path::AbstractString)
   p isa Type && return typestring(ctx, p, path)
   p isa Union{Bool, Int, Symbol} && return repr(p)
+  if p isa Tuple
+    # Such as the names of a `NamedTuple`
+    items = map(q -> paramstring(ctx, q, path), p)
+    return "(" * join(items, ", ") * (length(items) == 1 ? ",)" : ")")
+  end
   throw(cannotsave(path, "the type parameter `$(repr(p))` of type $(typeof(p)) cannot be written to a plan file"))
 end
 
@@ -240,6 +245,7 @@ function evalparam(ctx::PlanContext, ex, s, path)
   if ex isa Expr && ex.head === :call && length(ex.args) == 2 && ex.args[1] === :Symbol && ex.args[2] isa String
     return Symbol(ex.args[2])
   end
+  ex isa Expr && ex.head === :tuple && return Tuple(map(p -> evalparam(ctx, p, s, path), ex.args))
   return evaltype(ctx, ex, s, path)
 end
 
@@ -259,7 +265,8 @@ fall back to its modality, and those of a modality to the defaults of AbstractIm
 
 - booleans, integers, floats and strings as they are (integers as `Int64`, floats as `Float64`);
 - symbols and enums by their name, `nothing` as an empty dictionary;
-- `Vector`s and `Tuple`s element by element;
+- `Vector`s and `Tuple`s element by element, `NamedTuple`s as a dictionary of their entries and `UnitRange`s as a
+  dictionary with `start` and `stop`;
 - types and named functions by their name in the registered modules of the modality, see [`PlanRegistry`](@ref).
 
 If the declared type of the property does not determine the concrete type of the value (a `Union`, an abstract type,
@@ -291,6 +298,8 @@ StructUtils.lower(::AbstractModality, x::AbstractString) = String(x)
 StructUtils.lower(::AbstractModality, x::Union{Symbol, Enum}) = string(Symbol(x))
 StructUtils.lower(::AbstractModality, ::Nothing) = TomlTable()
 StructUtils.lower(::AbstractModality, x::Union{Vector, Tuple}) = Any[x...]
+StructUtils.lower(::AbstractModality, x::NamedTuple) = Dict{String, Any}(string(k) => v for (k, v) in pairs(x))
+StructUtils.lower(::AbstractModality, x::UnitRange) = Dict{String, Any}("start" => first(x), "stop" => last(x))
 StructUtils.lower(m::AbstractModality, x::Type) = (ctx = plancontext(m); typestring(ctx, x, ctx.path))
 StructUtils.lower(m::AbstractModality, f::Function) = (ctx = plancontext(m); functionstring(ctx, f, ctx.path))
 
@@ -304,7 +313,8 @@ with the value if the declared type does not determine it, so `T` is concrete, e
 functions; in a field of a struct read with `StructUtils.make`, `T` is the declared type of the field. The value must
 be of type `T`. Methods that a caller's style does not define fall back to its modality, and those of a modality to the
 defaults of AbstractImageReconstruction, the counterparts of those of `lower`: an empty dictionary is `nothing` for
-every `T` that admits `nothing`, vectors and tuples are lifted element by element with the element types of `T`, and
+every `T` that admits `nothing`, vectors, tuples and named tuples are lifted entry by entry with the entry types of
+`T`, unit ranges from their `start` and `stop`, and
 strings are types or functions of the registered modules for a `T` that admits them (for a `T` that also admits
 strings, a string that names no type or function of type `T` stays a string). Fields of structs saved with
 `StructUtils.make` have no types saved with them, so a string in a field of type `Any` whose text names a type or
@@ -338,6 +348,13 @@ function StructUtils.lift(m::AbstractModality, ::Type{T}, source::AbstractVector
   return Tuple(liftvalue(at(ctx, joinpathindex(ctx.path, i)), tupleelementbound(T, i), r)
                for (i, r) in enumerate(source)), source
 end
+function StructUtils.lift(m::AbstractModality, ::Type{T}, source::AbstractDict) where {T <: NamedTuple}
+  ctx = plancontext(m)
+  values = (liftvalue(at(ctx, joinpathname(ctx.path, k)), fieldtype(T, k), source[string(k)]) for k in fieldnames(T))
+  return T(Tuple(values)), source
+end
+StructUtils.lift(::AbstractModality, ::Type{T}, source::AbstractDict) where {T <: UnitRange} =
+  T(source["start"], source["stop"]), source
 StructUtils.lift(m::AbstractModality, ::Type{T}, source::AbstractString) where {T <: Type} =
   (ctx = plancontext(m); (parsetype(ctx, source, ctx.path), source))
 StructUtils.lift(m::AbstractModality, ::Type{T}, source::AbstractString) where {T <: Function} =

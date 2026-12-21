@@ -163,6 +163,10 @@ const RT_FIELDS = RTFields(-3, Int32(7), 2.5, 1.5f0, "a \"b\"\nλ", true, :sym, 
     # Types and functions by name, never with a tag
     (:any, Float32, nothing), (:any, RTConcrete, nothing), (:any, Vector{Int64}, nothing), (:any, rt_square, nothing),
     (:type, Float32, nothing), (:type, RTConcrete, nothing), (:type, Vector{Int64}, nothing),
+    # Named tuples and unit ranges
+    (:any, (a = 1, b = Int32(2)), missing), (:any, 3:7, missing),
+    # Tuples as type parameters, such as the names of a named tuple
+    (:type, NamedTuple{(:a, :b), Tuple{Int64, Bool}}, nothing), (:type, NamedTuple{(:a,), Tuple{Int64}}, nothing),
     (:fn, rt_square, nothing),
   ]
   @testset "Non-concrete declared types" begin

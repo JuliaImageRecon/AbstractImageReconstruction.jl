@@ -384,7 +384,7 @@ end
     end
     offset = 1
     cases = Any[(:anyval, x -> x + offset), (:fn, x -> 2x), (:anyval, M4Other.M4Foreign(1)), (:anyval, [x -> x]),
-                (:plain, M4Plain(1)), (:range, 1:3), (:matrix, ones(2, 2)), (:real, 1 // 2)]
+                (:plain, M4Plain(1)), (:matrix, ones(2, 2)), (:real, 1 // 2)]
     for (name, value) in cases
       @testset "$name = $(typeof(value))" begin
         err = saveerror(name, value)
@@ -392,6 +392,9 @@ end
         @test occursin(string(name), errtext(err))
       end
     end
+    # A declared unit range is saved by its start and stop
+    plan = RecoPlan(M4ParamAlgo; params = RecoPlan(M4Values; range = 3:7))
+    @test loadPlan(IOBuffer(savetext(plan)), M4Mod()).params.range === 3:7
     # Complex numbers have methods of M4Mod only
     err = caught(() -> savetext(RecoPlan(M4Values; complex = 1.0im), M4Named()))
     @test err isa ArgumentError
