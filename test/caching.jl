@@ -60,7 +60,7 @@ end
   factor::Int = 2
 end
 # Long form with a default argument, a keyword argument and an early return
-@cached :plan maxsize=10 function (p::CacheLongParams)(::Type{<:AbstractCacheTestAlgo}, x, y = 1; scale = 1)
+@cached :shared maxsize=10 function (p::CacheLongParams)(::Type{<:AbstractCacheTestAlgo}, x, y = 1; scale = 1)
   tick!(:long)
   x < 0 && return -1
   return p.factor * x * y * scale
@@ -70,7 +70,7 @@ end
   offset::Int = 1
 end
 # Short form
-@cached :plan maxsize=10 (p::CacheShortParams)(::Type{<:AbstractCacheTestAlgo}, x) = (tick!(:short); x + p.offset)
+@cached :shared maxsize=10 (p::CacheShortParams)(::Type{<:AbstractCacheTestAlgo}, x) = (tick!(:short); x + p.offset)
 
 @parameter struct CacheGenericParams{T <: Real} <: AbstractCacheTestParameters
   scale::T = 1.0
@@ -95,7 +95,7 @@ end
 @parameter struct CacheNamedParams <: AbstractCacheTestParameters
   n::Int = 1
 end
-@cached :plan name=:renamed_step function (p::CacheNamedParams)(::Type{<:AbstractCacheTestAlgo}, x)
+@cached :shared name=:renamed_step function (p::CacheNamedParams)(::Type{<:AbstractCacheTestAlgo}, x)
   tick!(:named)
   return x * p.n
 end
@@ -104,7 +104,7 @@ end
   n::Int = 1
 end
 # The key ignores S
-@cached :plan key=(p, freqs) maxsize=4 function (p::CacheKeyParams)(::Type{<:AbstractCacheTestAlgo}, freqs, S)
+@cached :shared key=(p, freqs) maxsize=4 function (p::CacheKeyParams)(::Type{<:AbstractCacheTestAlgo}, freqs, S)
   tick!(:keystep)
   return p.n * sum(freqs) + length(S)
 end
@@ -112,7 +112,7 @@ end
 @parameter struct CacheArgParams <: AbstractCacheTestParameters
   n::Int = 1
 end
-@cached :plan function (p::CacheArgParams)(::Type{<:AbstractCacheTestAlgo}, data)
+@cached :shared function (p::CacheArgParams)(::Type{<:AbstractCacheTestAlgo}, data)
   tick!(:argstep)
   return length(data)
 end
@@ -120,7 +120,7 @@ end
 @parameter struct CacheRevParams <: AbstractCacheTestParameters
   n::Int = 1
 end
-@cached :plan function (p::CacheRevParams)(::Type{<:AbstractCacheTestAlgo}, x)
+@cached :shared function (p::CacheRevParams)(::Type{<:AbstractCacheTestAlgo}, x)
   tick!(:rev1)
   return x
 end
@@ -136,26 +136,27 @@ key_any(x) = (tick!(:keyany); x)
 # 1 if the call computes, 0 if it finds the result
 function computes(algo, x)
   n = ticks(:keyany)
-  inrun(algo, () -> @cached :plan maxsize=1000 key_any(x))
+  inrun(algo, () -> @cached :shared maxsize=1000 key_any(x))
   return ticks(:keyany) - n
 end
 
-# Prepare
+# State computed with cached steps and calls
 @parameter struct CachePrepModel <: AbstractCacheTestParameters
   n::Int = 3
 end
-@cached :plan function (p::CachePrepModel)(::Type{<:AbstractCacheTestAlgo})
+@cached :shared function (p::CachePrepModel)(::Type{<:AbstractCacheTestAlgo})
   tick!(:prepmodel)
   return collect(1:p.n)
 end
 prep_extra(n) = (tick!(:prepextra); n)
 @reconstruction struct CachePrepAlgo{M} <: AbstractCacheTestAlgo
   model::M = CachePrepModel()
+  @state values::Vector{Int}
 end
-function AIR.prepare(algo::CachePrepAlgo)
-  algo.model(CachePrepAlgo)
-  @cached :algorithm prep_extra(algo.model.n)
-  return nothing
+function AIR.initstate(::Type{<:CachePrepAlgo}, fields::NamedTuple)
+  values = fields.model(CachePrepAlgo)
+  @cached :algorithm prep_extra(fields.model.n)
+  return (; values)
 end
 AIR.perform(algo::CachePrepAlgo, x) = sum(algo.model(CachePrepAlgo)) + (@cached :algorithm prep_extra(algo.model.n)) + x
 
@@ -170,7 +171,7 @@ inner_plan_work(n, x) = (tick!(:innerplanwork); n * x)
 @reconstruction struct CachePlanInnerAlgo <: AbstractCacheTestAlgo
   n::Int = 1
 end
-AIR.perform(algo::CachePlanInnerAlgo, x) = @cached :plan inner_plan_work(algo.n, x)
+AIR.perform(algo::CachePlanInnerAlgo, x) = @cached :shared inner_plan_work(algo.n, x)
 
 @reconstruction struct CacheOuterAlgo{I} <: AbstractCacheTestAlgo
   inner::I
@@ -282,7 +283,7 @@ make_poison(n) = (tick!(:makepoison); CachePoisonArray(n))
 use_poison(P) = (tick!(:usepoison); P.n)
 
 @noinline function cache_weak_result(algo)
-  result = inrun(algo, () -> @cached :plan make_big(7))
+  result = inrun(algo, () -> @cached :shared make_big(7))
   return WeakRef(result)
 end
 
@@ -291,7 +292,7 @@ end
   file::String = "a.mdf"
   freqs::Vector{Int} = [1, 2, 3]
 end
-@cached :plan maxsize=2 function (p::CacheSweepModel)(::Type{<:AbstractCacheTestAlgo})
+@cached :shared maxsize=2 function (p::CacheSweepModel)(::Type{<:AbstractCacheTestAlgo})
   tick!(:sweepmodel)
   return fill(Float64(sum(p.freqs)), CACHE_BIG)
 end
@@ -310,7 +311,7 @@ end
 end
 function AIR.perform(algo::CacheSweepAlgo, u)
   S = algo.model(CacheSweepAlgo)
-  op = @cached :plan maxsize=2 sweep_prepare(S)
+  op = @cached :shared maxsize=2 sweep_prepare(S)
   return algo.solver(CacheSweepAlgo, op, u)
 end
 
@@ -364,7 +365,7 @@ key_pass(n, A) = (tick!(:keypass); A)
 @parameter struct CachePassParams <: AbstractCacheTestParameters
   n::Int = 1
 end
-@cached :plan key=(p,) function (p::CachePassParams)(::Type{<:AbstractCacheTestAlgo}, S)
+@cached :shared key=(p,) function (p::CachePassParams)(::Type{<:AbstractCacheTestAlgo}, S)
   tick!(:passstep)
   return (S, p.n)
 end
@@ -373,26 +374,26 @@ end
 const CACHE_GATE = Ref(Base.Event())
 gated_big(n) = (tick!(:gatedbig); wait(CACHE_GATE[]); fill(Float64(n), CACHE_BIG))
 
-# Nested algorithms that prepare results
+# Nested algorithms that compute results in initstate
 const CACHE_PREPARE_LOG = Symbol[]
 prep_inner_work(n) = (tick!(:prepinner); [n])
 @reconstruction struct CachePrepInnerAlgo <: AbstractCacheTestAlgo
   n::Int = 1
 end
-function AIR.prepare(algo::CachePrepInnerAlgo)
+function AIR.initstate(::Type{<:CachePrepInnerAlgo}, fields::NamedTuple)
   push!(CACHE_PREPARE_LOG, :inner)
-  @cached :algorithm prep_inner_work(algo.n)
-  return nothing
+  @cached :algorithm prep_inner_work(fields.n)
+  return (;)
 end
 AIR.perform(algo::CachePrepInnerAlgo, x) = (@cached :algorithm prep_inner_work(algo.n))[1] + x
 @reconstruction struct CachePrepOuterAlgo{I} <: AbstractCacheTestAlgo
   inner::I
 end
-function AIR.prepare(algo::CachePrepOuterAlgo)
+function AIR.initstate(::Type{<:CachePrepOuterAlgo}, fields::NamedTuple)
   push!(CACHE_PREPARE_LOG, :outer)
-  # The result the inner algorithm prepared
-  @cached :algorithm prep_inner_work(algo.inner.n)
-  return nothing
+  # The same call as the inner algorithm, in the :algorithm store of the outer one
+  @cached :algorithm prep_inner_work(fields.inner.n)
+  return (;)
 end
 AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
 
@@ -474,7 +475,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
 
     # Default names: the parameter type name without type parameters
     @test cacheentry(plan, :CacheLongParams) !== nothing
-    @test cacheentry(plan, :CacheLongParams).scope === :plan
+    @test cacheentry(plan, :CacheLongParams).scope === :shared
     @test cacheentry(plan, :CacheShortParams) !== nothing
     @test cacheentry(algo, :CacheGenericParams) !== nothing
     @test cacheentry(algo, :CacheGenericParams).scope === :algorithm
@@ -497,28 +498,28 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
   @testset "Calls" begin
     reset_ticks!()
     plan, algo = planned()
-    @test inrun(algo, () -> @cached :plan cache_call(2)) == 2
-    @test inrun(algo, () -> @cached :plan cache_call(2)) == 2
+    @test inrun(algo, () -> @cached :shared cache_call(2)) == 2
+    @test inrun(algo, () -> @cached :shared cache_call(2)) == 2
     @test ticks(:call) == 1
     # Keyword arguments are part of the key
-    @test inrun(algo, () -> @cached :plan cache_call(2; scale = 3)) == 6
+    @test inrun(algo, () -> @cached :shared cache_call(2; scale = 3)) == 6
     @test ticks(:call) == 2
-    @test inrun(algo, () -> @cached :plan cache_call(2; scale = 3)) == 6
+    @test inrun(algo, () -> @cached :shared cache_call(2; scale = 3)) == 6
     @test ticks(:call) == 2
     scale = 4
-    @test inrun(algo, () -> @cached :plan cache_call(2; scale)) == 8
-    @test inrun(algo, () -> @cached :plan cache_call(2; scale)) == 8
+    @test inrun(algo, () -> @cached :shared cache_call(2; scale)) == 8
+    @test inrun(algo, () -> @cached :shared cache_call(2; scale)) == 8
     @test ticks(:call) == 3
-    @test inrun(algo, () -> @cached :plan cache_call(2, 5; scale = 2)) == 20
+    @test inrun(algo, () -> @cached :shared cache_call(2, 5; scale = 2)) == 20
     @test ticks(:call) == 4
     # Argument expressions
     p = CacheLongParams(factor = 7)
-    @test inrun(algo, () -> @cached :plan cache_call(p.factor)) == 7
-    @test inrun(algo, () -> @cached :plan cache_call(p.factor)) == 7
+    @test inrun(algo, () -> @cached :shared cache_call(p.factor)) == 7
+    @test inrun(algo, () -> @cached :shared cache_call(p.factor)) == 7
     @test ticks(:call) == 5
     # Default name: the function name
     @test cacheentry(plan, :cache_call) !== nothing
-    @test cacheentry(plan, :cache_call).scope === :plan
+    @test cacheentry(plan, :cache_call).scope === :shared
 
     # Scope :algorithm
     @test inrun(algo, () -> @cached :algorithm name=:call_algo cache_call(3)) == 3
@@ -528,17 +529,17 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
 
     # Options in any order
     big = zeros(2^18)
-    @test inrun(algo, () -> @cached :plan name=:opts1 maxsize=2 key=(1,) cache_call(1, length(big))) == 2^18
-    @test inrun(algo, () -> @cached :plan key=(1,) maxsize=2 name=:opts1 cache_call(1, length(big))) == 2^18
+    @test inrun(algo, () -> @cached :shared name=:opts1 maxsize=2 key=(1,) cache_call(1, length(big))) == 2^18
+    @test inrun(algo, () -> @cached :shared key=(1,) maxsize=2 name=:opts1 cache_call(1, length(big))) == 2^18
     @test ticks(:call) == 7
     @test cacheentry(plan, :opts1).maxsize == 2
-    @test inrun(algo, () -> @cached :plan maxsize=3 name=:opts2 cache_call(1)) == 1
+    @test inrun(algo, () -> @cached :shared maxsize=3 name=:opts2 cache_call(1)) == 1
     @test cacheentry(plan, :opts2).maxsize == 3
 
     # Default maxsize is 1
     reset_ticks!()
     for x in (1, 2, 1)
-      inrun(algo, () -> @cached :plan name=:default_size cache_call(x))
+      inrun(algo, () -> @cached :shared name=:default_size cache_call(x))
     end
     @test ticks(:call) == 3
     @test cacheentry(plan, :default_size).maxsize == 1
@@ -546,18 +547,18 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
   end
 
   @testset "Errors at macro expansion" begin
-    # :plan on a step that takes the instance
-    err = expansion_error(:(@cached :plan function (p::CacheInstanceParams)(algo::CacheProbeAlgo, x, y)
+    # :shared on a step that takes the instance
+    err = expansion_error(:(@cached :shared function (p::CacheInstanceParams)(algo::CacheProbeAlgo, x, y)
       return x
     end))
     @test err !== nothing
-    @test occursin("plan", errmessage(err))
-    err = expansion_error(:(@cached :plan (p::CacheInstanceParams)(algo::CacheProbeAlgo, x, y) = x))
+    @test occursin(":shared", errmessage(err))
+    err = expansion_error(:(@cached :shared (p::CacheInstanceParams)(algo::CacheProbeAlgo, x, y) = x))
     @test err !== nothing
-    # Scopes are :plan and :algorithm
+    # Scopes are :shared and :algorithm
     @test expansion_error(:(@cached :everywhere cache_call(1))) !== nothing
     # No form for blocks
-    @test expansion_error(:(@cached :plan begin
+    @test expansion_error(:(@cached :shared begin
       cache_call(1)
     end)) !== nothing
   end
@@ -579,12 +580,12 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       @test Set(propertynames(plan)) == Set([:a, :b])
     end
 
-    @testset "Algorithms from one plan share :plan but not :algorithm" begin
+    @testset "Algorithms from one plan share :shared but not :algorithm" begin
       reset_ticks!()
       plan, a1 = planned()
       a2 = build(plan)
       for algo in (a1, a2)
-        inrun(algo, () -> @cached :plan name=:shared_plan cache_call(1))
+        inrun(algo, () -> @cached :shared name=:shared_plan cache_call(1))
         inrun(algo, () -> @cached :algorithm name=:own_algo cache_call(2))
       end
       @test ticks(:call) == 3
@@ -602,17 +603,17 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     @testset "An algorithm built without a plan" begin
       reset_ticks!()
       algo = CacheProbeAlgo()
-      inrun(algo, () -> @cached :plan name=:noplan cache_call(1))
-      inrun(algo, () -> @cached :plan name=:noplan cache_call(1))
+      inrun(algo, () -> @cached :shared name=:noplan cache_call(1))
+      inrun(algo, () -> @cached :shared name=:noplan cache_call(1))
       @test ticks(:call) == 1
       @test nentries(algo, :noplan) == 1
       # Another one does not share
       other = CacheProbeAlgo()
-      inrun(other, () -> @cached :plan name=:noplan cache_call(1))
+      inrun(other, () -> @cached :shared name=:noplan cache_call(1))
       @test ticks(:call) == 2
       # Nor does an algorithm built from a plan of it
       built = build(toPlan(algo))
-      inrun(built, () -> @cached :plan name=:noplan cache_call(1))
+      inrun(built, () -> @cached :shared name=:noplan cache_call(1))
       @test ticks(:call) == 3
     end
 
@@ -623,8 +624,8 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       @test p(CacheProbeAlgo, 1) == 10
       @test p(CacheProbeAlgo, 1) == 10
       @test ticks(:short) == 2
-      @test (@cached :plan cache_call(1)) == 1
-      @test (@cached :plan cache_call(1)) == 1
+      @test (@cached :shared cache_call(1)) == 1
+      @test (@cached :shared cache_call(1)) == 1
       @test ticks(:call) == 2
       # perform called directly is no run
       AIR.perform(algo, _ -> p(CacheProbeAlgo, 1))
@@ -639,50 +640,52 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       @test ticks(:short) == 6
     end
 
-    @testset "prepare caches" begin
+    @testset "initstate caches" begin
       reset_ticks!()
       plan = RecoPlan(CachePrepAlgo; model = CachePrepModel(n = 3))
       algo = build(plan)
       @test ticks(:prepmodel) == 1
       @test ticks(:prepextra) == 1
+      @test algo.values == [1, 2, 3]
       @test reconstruct(algo, 1) == 6 + 3 + 1
       @test ticks(:prepmodel) == 1
       @test ticks(:prepextra) == 1
-      # A second algorithm of the plan: :plan is shared, :algorithm is not
+      # A second algorithm of the plan: :shared is shared, :algorithm is not
       algo2 = build(plan)
       @test ticks(:prepmodel) == 1
       @test ticks(:prepextra) == 2
       @test reconstruct(algo2, 1) == 10
       @test ticks(:prepextra) == 2
-      # Without a plan, prepare does not run
+      # Constructed directly, with stores of its own
       algo3 = CachePrepAlgo()
+      @test ticks(:prepmodel) == 2
+      @test ticks(:prepextra) == 3
       @test reconstruct(algo3, 1) == 10
       @test ticks(:prepmodel) == 2
       @test ticks(:prepextra) == 3
     end
 
-    @testset "Nested algorithms use the stores of the outer run" begin
+    @testset "Nested algorithms run with their own stores" begin
       reset_ticks!()
       plan = toPlan(CacheOuterAlgo(inner = CacheInnerAlgo(n = 2)))
       outer = build(plan)
       @test reconstruct(outer, 3) == 7
       @test reconstruct(outer, 3) == 7
       @test ticks(:innerwork) == 1
-      @test nentries(outer, :inner_work) == 1
-      # After build, the inner algorithm shares the stores of the outer one, also when run on its own
       @test nentries(outer.inner, :inner_work) == 1
+      @test nentries(outer, :inner_work) == 0
       @test reconstruct(outer.inner, 3) == 6
       @test ticks(:innerwork) == 1
 
-      # Without a plan, the inner algorithm keeps its own store and a nested run uses the outer one
+      # Constructed directly
       outer2 = CacheOuterAlgo(inner = CacheInnerAlgo(n = 2))
       reconstruct(outer2, 3)
       reconstruct(outer2, 3)
       @test ticks(:innerwork) == 2
-      @test nentries(outer2, :inner_work) == 1
-      @test nentries(outer2.inner, :inner_work) == 0
+      @test nentries(outer2.inner, :inner_work) == 1
+      @test nentries(outer2, :inner_work) == 0
       @test reconstruct(outer2.inner, 3) == 6
-      @test ticks(:innerwork) == 3
+      @test ticks(:innerwork) == 2
     end
 
     @testset "Subplans use the store of the root plan" begin
@@ -700,9 +703,9 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       reset_ticks!()
       plan, algo = planned()
       status, result = run_with_timeout(() -> inrun(algo, () -> begin
-        a = @cached :plan spawn_work(1)
-        b = fetch(Threads.@spawn @cached :plan spawn_work(1))
-        c = fetch(@async @cached :plan spawn_work(1))
+        a = @cached :shared spawn_work(1)
+        b = fetch(Threads.@spawn @cached :shared spawn_work(1))
+        c = fetch(@async @cached :shared spawn_work(1))
         (a, b, c)
       end))
       @test status === :ok
@@ -815,7 +818,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       plan, algo = planned()
       # Large arrays
       bigarg = zeros(UInt8, 2^20 + 1)
-      err = thrown(() -> inrun(algo, () -> @cached :plan key_any(bigarg)))
+      err = thrown(() -> inrun(algo, () -> @cached :shared key_any(bigarg)))
       @test err isa ArgumentError
       msg = errmessage(err)
       @test occursin("key_any", msg)
@@ -831,7 +834,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       @test occursin("data", msg)
       # Mutable values
       opaquearg = CacheOpaque(1)
-      err = thrown(() -> inrun(algo, () -> @cached :plan key_any(opaquearg)))
+      err = thrown(() -> inrun(algo, () -> @cached :shared key_any(opaquearg)))
       @test err isa ArgumentError
       msg = errmessage(err)
       @test occursin("key_any", msg)
@@ -860,11 +863,11 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       big1 = zeros(2^18)
       big2 = ones(2^18)
       n = 1
-      @test inrun(algo, () -> @cached :plan key=(n,) cache_call(n, length(big1))) == 2^18
-      @test inrun(algo, () -> @cached :plan key=(n,) cache_call(n, length(big2))) == 2^18
+      @test inrun(algo, () -> @cached :shared key=(n,) cache_call(n, length(big1))) == 2^18
+      @test inrun(algo, () -> @cached :shared key=(n,) cache_call(n, length(big2))) == 2^18
       @test ticks(:call) == 1
       # Its entries go through the same rules
-      @test thrown(() -> inrun(algo, () -> @cached :plan key=(big1,) cache_call(n))) isa ArgumentError
+      @test thrown(() -> inrun(algo, () -> @cached :shared key=(big1,) cache_call(n))) isa ArgumentError
       # Steps: the key ignores S
       p = CacheKeyParams(n = 2)
       @test inrun(algo, () -> p(CacheProbeAlgo, [1, 2], big1)) == 6 + 2^18
@@ -880,7 +883,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       reset_ticks!()
       plan, algo = planned()
       A = zeros(2^18)
-      byid(x) = inrun(algo, () -> @cached :plan name=:byid maxsize=4 key=(byidentity(x),) cache_call(1, x[1] + 1))
+      byid(x) = inrun(algo, () -> @cached :shared name=:byid maxsize=4 key=(byidentity(x),) cache_call(1, x[1] + 1))
       @test byid(A) == 1
       A[1] = 5 # promised not to happen: the result is reused
       @test byid(A) == 1
@@ -889,13 +892,13 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       @test ticks(:call) == 2
       # On mutable values
       o = CacheOpaque(1)
-      @test inrun(algo, () -> @cached :plan name=:byid_opaque key=(byidentity(o),) cache_call(o.v)) == 1
-      @test inrun(algo, () -> @cached :plan name=:byid_opaque key=(byidentity(o),) cache_call(o.v)) == 1
+      @test inrun(algo, () -> @cached :shared name=:byid_opaque key=(byidentity(o),) cache_call(o.v)) == 1
+      @test inrun(algo, () -> @cached :shared name=:byid_opaque key=(byidentity(o),) cache_call(o.v)) == 1
       @test ticks(:call) == 3
 
       function bycont(x)
         v = first(Array(x)) + 1
-        return inrun(algo, () -> @cached :plan name=:bycont maxsize=4 key=(bycontents(x),) cache_call(1, v))
+        return inrun(algo, () -> @cached :shared name=:bycont maxsize=4 key=(bycontents(x),) cache_call(1, v))
       end
       B = zeros(2^18)
       @test bycont(B) == 1
@@ -918,10 +921,10 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       # Wrapped directly in a call: the function receives the array itself
       C = fill(2.0, 2^18)
       n = ticks(:keyany)
-      @test inrun(algo, () -> @cached :plan name=:wrapped_id key_any(byidentity(C))) === C
-      @test inrun(algo, () -> @cached :plan name=:wrapped_id key_any(byidentity(C))) === C
-      @test inrun(algo, () -> @cached :plan name=:wrapped_cont key_any(bycontents(C))) === C
-      @test inrun(algo, () -> @cached :plan name=:wrapped_cont key_any(bycontents(copy(C)))) === C
+      @test inrun(algo, () -> @cached :shared name=:wrapped_id key_any(byidentity(C))) === C
+      @test inrun(algo, () -> @cached :shared name=:wrapped_id key_any(byidentity(C))) === C
+      @test inrun(algo, () -> @cached :shared name=:wrapped_cont key_any(bycontents(C))) === C
+      @test inrun(algo, () -> @cached :shared name=:wrapped_cont key_any(bycontents(copy(C)))) === C
       @test ticks(:keyany) == n + 2
 
       @test CACHE_JLARRAYS !== nothing # a test dependency
@@ -940,7 +943,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       reset_ticks!()
       plan, algo = planned()
       A = zeros(Float32, 4096, 4096)
-      total(x) = inrun(algo, () -> @cached :plan name=:total key=(bycontents(x),) key_any(sum(x)))
+      total(x) = inrun(algo, () -> @cached :shared name=:total key=(bycontents(x),) key_any(sum(x)))
       @test total(A) == 0
       @test total(A) == 0
       @test ticks(:keyany) == 1
@@ -965,7 +968,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       @test computes(algo, CacheFileLike("other.mdf", zeros(2^18))) == 1
 
       # Without a modality, cachekey(x)
-      run_handle(algo, h) = inrun(algo, () -> @cached :plan maxsize=10 handle_work(h))
+      run_handle(algo, h) = inrun(algo, () -> @cached :shared maxsize=10 handle_work(h))
       @test run_handle(algo, CacheHandle(1, 1)) == 1
       @test run_handle(algo, CacheHandle(1, 1)) == 1
       @test run_handle(algo, CacheHandle(1, 2)) == 1
@@ -980,20 +983,20 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       @test ticks(:handle) == 1
       @test run_handle(malgo, CacheHandle(2, 2)) == 2
       @test ticks(:handle) == 2
-      # A nested run uses the modality of the innermost algorithm with the stores of the outer run
+      # A nested run uses the modality and the stores of the innermost algorithm
       reset_ticks!()
-      outer = CacheProbeOuterAlgo(inner = CacheModalityAlgo()) # without a plan: :plan uses the algorithm store
+      outer = CacheProbeOuterAlgo(inner = CacheModalityAlgo()) # isolated: :shared uses the algorithm store
       @test run_handle(outer, CacheHandle(1, 1)) == 1
       @test run_handle(outer, CacheHandle(1, 2)) == 1
       @test ticks(:handle) == 1
-      @test nentries(outer, :handle_work) == 1
-      @test nentries(outer.inner, :handle_work) == 0
+      @test nentries(outer.inner, :handle_work) == 1
+      @test nentries(outer, :handle_work) == 0
       outer = CacheModalityOuterAlgo(inner = CacheProbeAlgo())
       @test run_handle(outer, CacheHandle(1, 1)) == 1
       @test run_handle(outer, CacheHandle(1, 2)) == 1
       @test ticks(:handle) == 3
-      @test nentries(outer, :handle_work) == 2
-      @test nentries(outer.inner, :handle_work) == 0
+      @test nentries(outer.inner, :handle_work) == 2
+      @test nentries(outer, :handle_work) == 0
 
       reset_ticks!()
       # Falls back to cachekey(x)
@@ -1014,23 +1017,23 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       Threads.atomic_xchg!(CACHE_POISON_READS, 0)
       plan, a1 = planned()
       a2 = build(plan)
-      @test inrun(a1, () -> (@cached :plan use_poison(@cached :plan make_poison(3)))) == 3
-      @test inrun(a2, () -> (@cached :plan use_poison(@cached :plan make_poison(3)))) == 3
+      @test inrun(a1, () -> (@cached :shared use_poison(@cached :shared make_poison(3)))) == 3
+      @test inrun(a2, () -> (@cached :shared use_poison(@cached :shared make_poison(3)))) == 3
       @test ticks(:makepoison) == 1
       @test ticks(:usepoison) == 1
       @test CACHE_POISON_READS[] == 0
       # Without an origin its contents are read
-      @test thrown(() -> inrun(a1, () -> @cached :plan use_poison(CachePoisonArray(3)))) !== nothing
+      @test thrown(() -> inrun(a1, () -> @cached :shared use_poison(CachePoisonArray(3)))) !== nothing
       @test ticks(:usepoison) == 1
 
       # A large array
-      @test inrun(a1, () -> @cached :plan use_big(@cached :plan make_big(2))) == 2 * CACHE_BIG
-      @test inrun(a2, () -> @cached :plan use_big(@cached :plan make_big(2))) == 2 * CACHE_BIG
+      @test inrun(a1, () -> @cached :shared use_big(@cached :shared make_big(2))) == 2 * CACHE_BIG
+      @test inrun(a2, () -> @cached :shared use_big(@cached :shared make_big(2))) == 2 * CACHE_BIG
       @test ticks(:makebig) == 1
       @test ticks(:usebig) == 1
       # Steps too
       p = CacheArgParams()
-      @test inrun(a1, () -> p(CacheProbeAlgo, @cached :plan make_big(2))) == CACHE_BIG
+      @test inrun(a1, () -> p(CacheProbeAlgo, @cached :shared make_big(2))) == CACHE_BIG
       @test ticks(:argstep) == 1
     end
 
@@ -1038,21 +1041,21 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       reset_ticks!()
       plan, algo = planned()
       @test inrun(algo, () -> begin
-        S, n = @cached :plan make_pair(1)
-        @cached :plan use_big(S)
+        S, n = @cached :shared make_pair(1)
+        @cached :shared use_big(S)
       end) == CACHE_BIG
       @test inrun(algo, () -> begin
-        h = @cached :plan make_holder(2)
-        (@cached :plan name=:use_field use_big(h.S)) + (@cached :plan use_holder(h))
+        h = @cached :shared make_holder(2)
+        (@cached :shared name=:use_field use_big(h.S)) + (@cached :shared use_holder(h))
       end) == 4 * CACHE_BIG
       @test inrun(algo, () -> begin
-        r = @cached :plan make_nested(3)
-        @cached :plan name=:use_nested use_big(r[1].S)
+        r = @cached :shared make_nested(3)
+        @cached :shared name=:use_nested use_big(r[1].S)
       end) == 3 * CACHE_BIG
       # Twice: all found
       inrun(algo, () -> begin
-        S, n = @cached :plan make_pair(1)
-        @cached :plan use_big(S)
+        S, n = @cached :shared make_pair(1)
+        @cached :shared use_big(S)
       end)
       @test ticks(:makepair) == 1
       @test ticks(:makeholder) == 1
@@ -1063,17 +1066,17 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     @testset "A copy has no origin" begin
       reset_ticks!()
       plan, algo = planned()
-      err = thrown(() -> inrun(algo, () -> @cached :plan use_big(copy(@cached :plan make_big(4)))))
+      err = thrown(() -> inrun(algo, () -> @cached :shared use_big(copy(@cached :shared make_big(4)))))
       @test err isa ArgumentError
-      @test thrown(() -> inrun(algo, () -> @cached :plan use_big((@cached :plan make_big(4)) .+ 1))) isa ArgumentError
+      @test thrown(() -> inrun(algo, () -> @cached :shared use_big((@cached :shared make_big(4)) .+ 1))) isa ArgumentError
       @test ticks(:usebig) == 0
     end
 
     @testset "Origins up to depth 3" begin
       reset_ticks!()
       plan, algo = planned()
-      depth3() = inrun(algo, () -> @cached :plan use_big((@cached :plan maxsize=2 make_depth3(1))[1][1][1]))
-      depth4() = inrun(algo, () -> @cached :plan use_big((@cached :plan maxsize=2 make_depth4(1))[1][1][1][1]))
+      depth3() = inrun(algo, () -> @cached :shared use_big((@cached :shared maxsize=2 make_depth3(1))[1][1][1]))
+      depth4() = inrun(algo, () -> @cached :shared use_big((@cached :shared maxsize=2 make_depth4(1))[1][1][1][1]))
       @test depth3() == CACHE_BIG
       err = thrown(depth4)
       @test err isa ArgumentError
@@ -1086,7 +1089,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       plan, algo = planned()
       for (k, f) in enumerate((pass_through, pass_through_tuple))
         A = [1, 2, 3, k]
-        result = inrun(algo, () -> @cached :plan name=:pass maxsize=4 f(A))
+        result = inrun(algo, () -> @cached :shared name=:pass maxsize=4 f(A))
         @test (result isa Tuple ? result[1] : result) === A
         @test computes(algo, A) == 1
         A[1] = 9 # its key entry is its contents, not the key of the result it was passed through
@@ -1094,9 +1097,9 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       end
       # An array with an origin keeps it
       status = inrun(algo, () -> begin
-        S = @cached :plan make_big(3)
-        T = @cached :plan pass_through(S)
-        T === S && (@cached :plan use_big(T)) == 3 * CACHE_BIG
+        S = @cached :shared make_big(3)
+        T = @cached :shared pass_through(S)
+        T === S && (@cached :shared use_big(T)) == 3 * CACHE_BIG
       end)
       @test status
     end
@@ -1104,7 +1107,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     @testset "Emptying a cache gives recomputed arrays new origins" begin
       reset_ticks!()
       plan, algo = planned()
-      pipeline() = inrun(algo, () -> @cached :plan maxsize=4 use_big(@cached :plan make_big(8)))
+      pipeline() = inrun(algo, () -> @cached :shared maxsize=4 use_big(@cached :shared make_big(8)))
       @test pipeline() == 8 * CACHE_BIG
       @test pipeline() == 8 * CACHE_BIG
       @test (ticks(:makebig), ticks(:usebig)) == (1, 1)
@@ -1127,7 +1130,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       end
       @test wr.value === nothing
       # The store keeps working
-      @test inrun(algo, () -> @cached :plan use_big(@cached :plan make_big(7))) == 7 * CACHE_BIG
+      @test inrun(algo, () -> @cached :shared use_big(@cached :shared make_big(7))) == 7 * CACHE_BIG
       @test ticks(:makebig) == 2
     end
 
@@ -1139,26 +1142,26 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       @test inrun(a1, () -> @cached :algorithm use_big(S)) == 5 * CACHE_BIG
       @test ticks(:usebig) == 1
       @test thrown(() -> inrun(a2, () -> @cached :algorithm use_big(S))) isa ArgumentError
-      @test thrown(() -> inrun(a2, () -> @cached :plan use_big2(S))) isa ArgumentError
+      @test thrown(() -> inrun(a2, () -> @cached :shared use_big2(S))) isa ArgumentError
       @test ticks(:usebig) == 1
       @test ticks(:usebig2) == 0
 
-      # :plan origins are used by all algorithms of the plan
-      T = inrun(a1, () -> @cached :plan make_big(6))
-      @test inrun(a2, () -> @cached :plan use_big2(T)) == 6 * CACHE_BIG
-      @test inrun(a1, () -> @cached :plan use_big2(T)) == 6 * CACHE_BIG
+      # :shared origins are used by all algorithms of the plan
+      T = inrun(a1, () -> @cached :shared make_big(6))
+      @test inrun(a2, () -> @cached :shared use_big2(T)) == 6 * CACHE_BIG
+      @test inrun(a1, () -> @cached :shared use_big2(T)) == 6 * CACHE_BIG
       @test ticks(:usebig2) == 1
 
       # Algorithms built from another plan have their own stores
-      # :algorithm caches use :plan origins
+      # :algorithm caches use :shared origins
       @test inrun(a1, () -> @cached :algorithm name=:use_plan_origin use_big2(T)) == 6 * CACHE_BIG
       @test ticks(:usebig2) == 2
-      # :plan caches never use :algorithm origins, also within the same algorithm
-      @test thrown(() -> inrun(a1, () -> @cached :plan name=:use_algo_origin use_big2(S))) isa ArgumentError
+      # :shared caches never use :algorithm origins, also within the same algorithm
+      @test thrown(() -> inrun(a1, () -> @cached :shared name=:use_algo_origin use_big2(S))) isa ArgumentError
       @test ticks(:usebig2) == 2
 
       other = build(RecoPlan(CacheProbeAlgo))
-      @test thrown(() -> inrun(other, () -> @cached :plan use_big2(T))) isa ArgumentError
+      @test thrown(() -> inrun(other, () -> @cached :shared use_big2(T))) isa ArgumentError
     end
   end
 
@@ -1201,7 +1204,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       reset_ticks!()
       plan, algo = planned()
       status, result = run_with_timeout(() -> inrun(algo, () -> begin
-        tasks = [Threads.@spawn @cached :plan slow_work(1) for _ in 1:8]
+        tasks = [Threads.@spawn @cached :shared slow_work(1) for _ in 1:8]
         map(fetch, tasks)
       end); timeout = 30.0)
       @test status === :ok
@@ -1212,8 +1215,8 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       a1 = build(plan)
       a2 = build(plan)
       status, result = run_with_timeout(() -> begin
-        t1 = Threads.@spawn inrun(a1, () -> @cached :plan slow_work(2))
-        t2 = Threads.@spawn inrun(a2, () -> @cached :plan slow_work(2))
+        t1 = Threads.@spawn inrun(a1, () -> @cached :shared slow_work(2))
+        t2 = Threads.@spawn inrun(a2, () -> @cached :shared slow_work(2))
         (fetch(t1), fetch(t2))
       end; timeout = 30.0)
       @test status === :ok
@@ -1224,10 +1227,10 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     @testset "A throwing computation stores nothing" begin
       reset_ticks!()
       plan, algo = planned()
-      @test thrown(() -> inrun(algo, () -> @cached :plan fail_once(1))) isa CacheFlakyError
+      @test thrown(() -> inrun(algo, () -> @cached :shared fail_once(1))) isa CacheFlakyError
       @test nentries(plan, :fail_once) == 0
-      @test inrun(algo, () -> @cached :plan fail_once(1)) == [1]
-      @test inrun(algo, () -> @cached :plan fail_once(1)) == [1]
+      @test inrun(algo, () -> @cached :shared fail_once(1)) == [1]
+      @test inrun(algo, () -> @cached :shared fail_once(1)) == [1]
       @test ticks(:failonce) == 2
     end
 
@@ -1237,12 +1240,12 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       CACHE_FLAKY_GATE[] = Base.Event()
       status, result = run_with_timeout(() -> inrun(algo, () -> begin
         t1 = Threads.@spawn try
-          @cached :plan flaky_work(1)
+          @cached :shared flaky_work(1)
         catch err
           root_exception(err)
         end
         wait_until(() -> ticks(:flaky) == 1) || return :not_started
-        t2 = Threads.@spawn @cached :plan flaky_work(1)
+        t2 = Threads.@spawn @cached :shared flaky_work(1)
         sleep(0.3)
         waited = !istaskdone(t2) && ticks(:flaky) == 1
         notify(CACHE_FLAKY_GATE[])
@@ -1256,7 +1259,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       end
       @test ticks(:flaky) == 2
       # The next call finds the result
-      @test inrun(algo, () -> @cached :plan flaky_work(1)) == [1]
+      @test inrun(algo, () -> @cached :shared flaky_work(1)) == [1]
       @test ticks(:flaky) == 2
       notify(CACHE_FLAKY_GATE[])
     end
@@ -1267,7 +1270,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     empty!(CACHE_LRU_SEEN)
     plan, algo = planned()
     CACHE_LRU_STORE[] = plan
-    lru(x) = inrun(algo, () -> @cached :plan maxsize=2 lru_work(x))
+    lru(x) = inrun(algo, () -> @cached :shared maxsize=2 lru_work(x))
     status, _ = run_with_timeout(() -> begin
       lru(:a); lru(:b); lru(:a) # a is used last
       lru(:c)                   # drops b
@@ -1289,7 +1292,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
   @testset "cachesize!" begin
     reset_ticks!()
     plan, algo = planned()
-    sized(x) = inrun(algo, () -> @cached :plan maxsize=1 size_work(x))
+    sized(x) = inrun(algo, () -> @cached :shared maxsize=1 size_work(x))
     foreach(sized, 1:3)
     @test ticks(:size) == 3
     @test nentries(plan, :size_work) == 1
@@ -1337,7 +1340,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     reset_ticks!()
     plan, algo = planned()
     status, _ = run_with_timeout(() -> inrun(algo, () -> begin
-      map(fetch, [Threads.@spawn @cached :plan name=:waited slow_work(7) for _ in 1:6])
+      map(fetch, [Threads.@spawn @cached :shared name=:waited slow_work(7) for _ in 1:6])
     end); timeout = 30.0)
     @test status === :ok
     @test ticks(:slow) == 1
@@ -1350,7 +1353,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     CACHE_LRU_STORE[] = plan
     CACHE_PEAK[] = 0
     status, result = run_with_timeout(() -> inrun(algo, () -> begin
-      map(fetch, [Threads.@spawn @cached :plan maxsize=2 peak_work(n) for n in 1:6])
+      map(fetch, [Threads.@spawn @cached :shared maxsize=2 peak_work(n) for n in 1:6])
     end); timeout = 30.0)
     @test status === :ok
     status === :ok && @test result == [[n] for n in 1:6]
@@ -1361,7 +1364,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     # A smaller size drops the least recently used results
     reset_ticks!()
     plan, algo = planned()
-    sized(x) = inrun(algo, () -> @cached :plan maxsize=3 size_work(x))
+    sized(x) = inrun(algo, () -> @cached :shared maxsize=3 size_work(x))
     foreach(sized, 1:3)
     sized(1) # 2 is now the least recently used
     cachesize!(plan, :size_work, 2)
@@ -1382,7 +1385,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     @test cacheentry(plan, :size_work).maxsize == 2
     # A size set before the first declaration
     cachesize!(plan, :later, 4)
-    inrun(algo, () -> @cached :plan name=:later maxsize=1 size_work(9))
+    inrun(algo, () -> @cached :shared name=:later maxsize=1 size_work(9))
     @test cacheentry(plan, :later).maxsize == 4
     # empty! resets the counts
     empty!(plan, :size_work)
@@ -1391,11 +1394,11 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
   end
 
   @testset "emptycaches! of the plan store after the source changed" begin
-    # An :algorithm cache keyed by the origin of a :plan result must not return a result of the old source
+    # An :algorithm cache keyed by the origin of a :shared result must not return a result of the old source
     reset_ticks!()
     plan, algo = planned()
     CACHE_SOURCE[] = 1.0
-    pipeline() = inrun(algo, () -> @cached :algorithm name=:fromsource use_big(@cached :plan load_source(1)))
+    pipeline() = inrun(algo, () -> @cached :algorithm name=:fromsource use_big(@cached :shared load_source(1)))
     @test pipeline() == CACHE_BIG
     @test pipeline() == CACHE_BIG
     @test (ticks(:loadsource), ticks(:usebig)) == (1, 1)
@@ -1409,8 +1412,8 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     reset_ticks!()
     plan, algo = planned()
     fill_caches() = inrun(algo, () -> begin
-      @cached :plan empty_a(1)
-      @cached :plan empty_b(1)
+      @cached :shared empty_a(1)
+      @cached :shared empty_b(1)
       @cached :algorithm empty_c(1)
     end)
     fill_caches()
@@ -1440,9 +1443,9 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     # A vector of named tuples sorted by name
     plan, algo = planned()
     inrun(algo, () -> begin
-      @cached :plan name=:zeta info_work(1)
-      @cached :plan name=:alpha info_work(1)
-      @cached :plan name=:mid info_work(1)
+      @cached :shared name=:zeta info_work(1)
+      @cached :shared name=:alpha info_work(1)
+      @cached :shared name=:mid info_work(1)
     end)
     infos = cacheinfo(plan)
     @test infos isa AbstractVector
@@ -1451,13 +1454,13 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     @test cacheinfo(build(plan)) isa AbstractVector
     reset_ticks!()
     plan, algo = planned()
-    info(x) = inrun(algo, () -> @cached :plan maxsize=2 info_work(x))
+    info(x) = inrun(algo, () -> @cached :shared maxsize=2 info_work(x))
     r = info(1)
     info(2)
     info(1)
     e = cacheentry(plan, :info_work)
     @test e.name === :info_work
-    @test e.scope === :plan
+    @test e.scope === :shared
     @test e.hits == 1
     @test e.misses == 2
     @test e.entries == 2
@@ -1480,7 +1483,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     reset_ticks!()
     plan, algo = planned()
     @test_logs (:debug, r"debug_work") min_level = Base.CoreLogging.Debug match_mode = :any begin
-      inrun(algo, () -> @cached :plan debug_work(1))
+      inrun(algo, () -> @cached :shared debug_work(1))
     end
     # The message names the cache and the scope
     logger = Test.TestLogger(min_level = Base.CoreLogging.Debug)
@@ -1500,7 +1503,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       plan, algo = planned()
       A = [1, 2, 3, 10]
       n = 1
-      @test inrun(algo, () -> @cached :plan key=(n,) key_pass(n, A)) === A
+      @test inrun(algo, () -> @cached :shared key=(n,) key_pass(n, A)) === A
       @test computes(algo, A) == 1
       A[1] = 9
       @test computes(algo, A) == 1
@@ -1517,7 +1520,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       reset_ticks!()
       plan, algo = planned()
       CACHE_GATE[] = Base.Event()
-      task = Threads.@spawn inrun(algo, () -> @cached :plan use_big(@cached :plan gated_big(2)))
+      task = Threads.@spawn inrun(algo, () -> @cached :shared use_big(@cached :shared gated_big(2)))
       @test wait_until(() -> ticks(:gatedbig) == 1)
       empty!(plan, :gated_big)
       notify(CACHE_GATE[])
@@ -1525,35 +1528,36 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       @test status === :ok
       status === :ok && @test result == 2 * CACHE_BIG
       @test nentries(plan, :gated_big) == 1
-      @test inrun(algo, () -> @cached :plan use_big(@cached :plan gated_big(2))) == 2 * CACHE_BIG
+      @test inrun(algo, () -> @cached :shared use_big(@cached :shared gated_big(2))) == 2 * CACHE_BIG
       @test ticks(:gatedbig) == 1
     end
 
-    @testset "Nested algorithms prepare innermost first with the stores of the outer algorithm" begin
+    @testset "Nested algorithms compute their state innermost first, each with its own stores" begin
+      plan = toPlan(CachePrepOuterAlgo(inner = CachePrepInnerAlgo(n = 4)))
       reset_ticks!()
       empty!(CACHE_PREPARE_LOG)
-      plan = toPlan(CachePrepOuterAlgo(inner = CachePrepInnerAlgo(n = 4)))
       outer = build(plan)
       @test CACHE_PREPARE_LOG == [:inner, :outer]
-      @test ticks(:prepinner) == 1
+      @test ticks(:prepinner) == 2
       @test reconstruct(outer, 1) == 6
       @test reconstruct(outer, 1) == 6
-      @test ticks(:prepinner) == 1
+      @test ticks(:prepinner) == 2
       @test nentries(outer, :prep_inner_work) == 1
+      @test nentries(outer.inner, :prep_inner_work) == 1
     end
 
     @testset "The first declaration sets maxsize" begin
       reset_ticks!()
       plan, algo = planned()
       for x in 1:3
-        inrun(algo, () -> @cached :plan name=:declared maxsize=3 cache_call(x))
+        inrun(algo, () -> @cached :shared name=:declared maxsize=3 cache_call(x))
       end
       @test cacheentry(plan, :declared).maxsize == 3
       # Another declaration of the same cache does not change it
-      @test inrun(algo, () -> @cached :plan name=:declared maxsize=1 cache_call(1)) == 1
+      @test inrun(algo, () -> @cached :shared name=:declared maxsize=1 cache_call(1)) == 1
       @test cacheentry(plan, :declared).maxsize == 3
       @test nentries(plan, :declared) == 3
-      inrun(algo, () -> @cached :plan name=:declared maxsize=1 cache_call(4))
+      inrun(algo, () -> @cached :shared name=:declared maxsize=1 cache_call(4))
       @test nentries(plan, :declared) == 3
       @test ticks(:call) == 4
       # cachesize! does
@@ -1570,7 +1574,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     @test inrun(algo, () -> p(CacheProbeAlgo, 1)) == 1
     @test inrun(algo, () -> p(CacheProbeAlgo, 1)) == 1
     @test ticks(:rev1) == 1
-    Core.eval(Main, :(@cached :plan function (p::CacheRevParams)(::Type{<:AbstractCacheTestAlgo}, x)
+    Core.eval(Main, :(@cached :shared function (p::CacheRevParams)(::Type{<:AbstractCacheTestAlgo}, x)
       tick!(:rev2)
       return x + 10
     end))

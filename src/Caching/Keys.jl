@@ -87,22 +87,22 @@ const SMALL_ARRAY_BYTES = 1 << 20
 # Nesting depth of key entries after which a value is considered cyclic
 const MAX_KEY_DEPTH = 64
 
-# Where a key is computed: the store of the cache, the plan store whose origins an algorithm cache also uses, the
+# Where a key is computed: the store of the cache, the shared store whose origins an algorithm cache also uses, the
 # modality of the run, and the cache and argument for error messages
 struct KeyContext
   store::CacheStore
-  originplan::Union{Nothing, CacheStore}
+  originshared::Union{Nothing, CacheStore}
   modality::Any
   cachename::Symbol
   argname::String
 end
 
-function makekey(store::CacheStore, originplan, modality, site::CacheSite, values::Tuple)
+function makekey(store::CacheStore, originshared, modality, site::CacheSite, values::Tuple)
   if length(values) != length(site.argnames)
     throw(ArgumentError("cache `$(site.name)`: $(length(values)) key values for $(length(site.argnames)) names"))
   end
   entries = map(values, site.argnames) do value, argname
-    keyentry(KeyContext(store, originplan, modality, site.name, argname), value, 0)
+    keyentry(KeyContext(store, originshared, modality, site.name, argname), value, 0)
   end
   return isnothing(site.version) ? entries : (site.version, site.name, entries...)
 end
@@ -129,8 +129,8 @@ end
 
 function findorigin(kc::KeyContext, x)
   origin = lookuporigin(kc.store, x)
-  if isnothing(origin) && !isnothing(kc.originplan)
-    origin = lookuporigin(kc.originplan, x)
+  if isnothing(origin) && !isnothing(kc.originshared)
+    origin = lookuporigin(kc.originshared, x)
   end
   return origin
 end

@@ -18,14 +18,18 @@ struct Cache
   pending::Dict{Any, Task}
 end
 
+export CacheStore
 """
-    CacheStore(scope::Symbol)
+    CacheStore()
 
-Caches of a plan (`scope = :plan`) or of an algorithm (`scope = :algorithm`), one per cache name. Safe to use from
-several tasks.
+Caches of results of [`@cached`](@ref), one per cache name. Safe to use from several tasks.
+
+Every algorithm holds a store for its `:algorithm` caches and one for its `:shared` caches. The `:shared` store is the
+one given to [`withcaches`](@ref) around the construction of the algorithm; without one, the algorithm uses its
+`:algorithm` store for both. [`cachesize!`](@ref), [`cacheinfo`](@ref), [`emptycaches!`](@ref) and
+[`empty!`](@ref Base.empty!(::Union{CacheStore, AbstractImageReconstructionAlgorithm}, ::Symbol)) work on a store.
 """
 mutable struct CacheStore
-  const scope::Symbol
   const lock::ReentrantLock
   # Notified when a computation ends
   const changed::Threads.Condition
@@ -38,14 +42,13 @@ mutable struct CacheStore
   originlimit::Int
   # Increased by emptying, so that results computed afterwards have other origins
   generation::Int
-  function CacheStore(scope::Symbol)
+  function CacheStore()
     lock = ReentrantLock()
-    return new(scope, lock, Threads.Condition(lock), Dict{Symbol, Cache}(), Dict{Symbol, Int}(),
+    return new(lock, Threads.Condition(lock), Dict{Symbol, Cache}(), Dict{Symbol, Int}(),
                Dict{UInt, Tuple{WeakRef, OriginEntry}}(), 64, 0)
   end
 end
-Base.show(io::IO, store::CacheStore) = print(io, "CacheStore(", repr(store.scope), ", ", length(store.caches),
-                                            " caches)")
+Base.show(io::IO, store::CacheStore) = print(io, "CacheStore(", length(store.caches), " caches)")
 
 """
     CacheSite
@@ -64,27 +67,30 @@ end
 # Stores and modality of the current run
 struct CacheContext
   algorithm::CacheStore
-  plan::CacheStore
+  shared::CacheStore
   modality::Any
 end
 
 const CACHES = ScopedValue{Union{Nothing, CacheContext}}(nothing)
 
-algorithmstore(algo::AbstractImageReconstructionAlgorithm) = internals(algo).caches
+# Store for the `:shared` caches of algorithms constructed in the current task, set by `withcaches`
+const SHAREDSTORE = ScopedValue{Union{Nothing, CacheStore}}(nothing)
 
-planstore(algo::AbstractImageReconstructionAlgorithm) = something(internals(algo).plancaches, algorithmstore(algo))
+export withcaches
+"""
+    withcaches(f, store::CacheStore)
 
-# The pair for `with` that sets the stores of a run of `algo`. A run within a run keeps the stores of the outer run.
-function cachescope(algo::AbstractImageReconstructionAlgorithm)
-  outer = CACHES[]
-  m = modality(typeof(algo))
-  context = if isnothing(outer)
-    CacheContext(algorithmstore(algo), planstore(algo), m)
-  else
-    CacheContext(outer.algorithm, outer.plan, m)
-  end
-  return CACHES => context
-end
+Call `f()` and return its result. Algorithms constructed in `f`, also nested ones, use `store` for their `:shared`
+caches (see [`@cached`](@ref)), so they share these results with each other and with all other algorithms constructed
+with `store`. An algorithm constructed outside of `withcaches` uses its own store for its `:shared` caches.
+
+```julia
+store = CacheStore()
+algo = withcaches(() -> MyAlgorithm(params), store)
+cacheinfo(store)
+```
+"""
+withcaches(f, store::CacheStore) = with(f, SHAREDSTORE => store)
 
 # The declaration that creates a cache sets its size
 getcache!(store::CacheStore, site::CacheSite) = get!(store.caches, site.name) do
@@ -203,15 +209,15 @@ function lookuporigin(store::CacheStore, array)
   return ref.value === array ? origin : nothing
 end
 
-# Compute a result with caching, if called in a run; `keyvalues()` returns the values of the key entries, `inputs()`
-# the arguments of the computation
+# Compute a result with caching, if called in a run or a construction; `keyvalues()` returns the values of the key
+# entries, `inputs()` the arguments of the computation
 function cached(compute, site::CacheSite, keyvalues, inputs)
   context = CACHES[]
   isnothing(context) && return compute()
-  store = site.scope === :plan ? context.plan : context.algorithm
-  # Caches of an algorithm also use the origins of its plan
-  originplan = store === context.algorithm && context.plan !== store ? context.plan : nothing
+  store = site.scope === :shared ? context.shared : context.algorithm
+  # Caches of an algorithm also use the origins of its shared store
+  originshared = store === context.algorithm && context.shared !== store ? context.shared : nothing
   values = keyvalues()
-  key = makekey(store, originplan, context.modality, site, values)
+  key = makekey(store, originshared, context.modality, site, values)
   return getorcompute!(compute, store, site, key, inputs)
 end

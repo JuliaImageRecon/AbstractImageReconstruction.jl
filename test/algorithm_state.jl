@@ -1,4 +1,4 @@
-# State fields of algorithms: `@state` in `@reconstruction`, constructors, plans, prepare, runs, comparison, cache keys
+# State fields of algorithms: `@state` in `@reconstruction`, constructors, initstate, plans, runs, comparison, cache keys
 # and docstrings
 
 module StateTypes
@@ -21,11 +21,11 @@ Algorithm with state fields.
   step::S
   "Offset of the result."
   offset::Int = 0
-  "Factor times offset, filled by prepare."
+  "Factor times offset, computed by initstate."
   @state scaled::Union{Nothing, Int} = nothing
   @state calls::Vector{Int} = Int[]
 end
-AIR.prepare(algo::StateAlgo) = (algo.scaled = algo.step.factor * algo.offset; nothing)
+AIR.initstate(::Type{<:StateAlgo}, fields::NamedTuple) = (; scaled = fields.step.factor * fields.offset)
 function AIR.perform(algo::StateAlgo, x::Int)
   push!(algo.calls, x)
   return algo.step(StateAlgo, x) + algo.scaled
@@ -36,7 +36,7 @@ end
   factor::Int = 1
   @state total::Base.RefValue{Int} = Ref(0)
 end
-AIR.prepare(algo::StateRefAlgo) = (algo.total[] = 10 * algo.factor; nothing)
+AIR.initstate(::Type{<:StateRefAlgo}, fields::NamedTuple) = (; total = Ref(10 * fields.factor))
 AIR.perform(algo::StateRefAlgo, x::Int) = (algo.total[] += x; algo.total[])
 AIR.perform(algo::StateRefAlgo, f::Function) = f(algo)
 
@@ -53,12 +53,17 @@ state_key_work(algo) = (STATE_KEY_CALLS[] += 1; algo.offset)
 
 @testset "@state" begin
   @testset "Macro errors" begin
-    err = expansion_error(:(@reconstruction mutable struct StateNoDefaultAlgo <: AbstractTestBase
+    # A state field without default is allowed, initstate gives its value
+    @test expansion_error(:(@reconstruction mutable struct StateNoDefaultAlgo <: AbstractTestBase
       x::Int = 1
       @state nodefault::Int
+    end)) === nothing
+    err = expansion_error(:(@reconstruction struct StateNoFieldAlgo <: AbstractTestBase
+      x::Int = 1
+      @state 1 + 2
     end))
     @test err isa ArgumentError
-    @test occursin("nodefault", sprint(showerror, err))
+    @test occursin("@state", sprint(showerror, err))
     for macroname in (Symbol("@parameter"), Symbol("@chain"))
       ex = Expr(:macrocall, macroname, LineNumberNode(1), :(struct StateInParams <: AbstractTestParameters
         x::Int = 1
@@ -74,10 +79,10 @@ state_key_work(algo) = (STATE_KEY_CALLS[] += 1; algo.offset)
     # The struct holds the state fields
     @test (:scaled, :calls) ⊆ fieldnames(StateAlgo)
     algo = StateAlgo(step = StateStep(), offset = 1)
-    @test algo.scaled === nothing
+    @test algo.scaled == 2
     @test algo.calls == Int[]
     pos = StateAlgo(StateStep(), 1)
-    @test pos.scaled === nothing
+    @test pos.scaled == 2
     @test pos.offset == 1
     # A fresh default per construction
     @test algo.calls !== StateAlgo(step = StateStep()).calls
@@ -107,12 +112,11 @@ state_key_work(algo) = (STATE_KEY_CALLS[] += 1; algo.offset)
     @test build(loaded).scaled == 6
   end
 
-  @testset "build prepares the state" begin
+  @testset "build computes the state" begin
     algo = build(toPlan(StateAlgo(step = StateStep(factor = 3), offset = 2)))
     @test algo.scaled == 6
     @test build(RecoPlan(StateRefAlgo; factor = 2)).total[] == 20
-    # Constructors do not prepare
-    @test StateAlgo(step = StateStep(), offset = 2).scaled === nothing
+    @test StateRefAlgo(factor = 2).total[] == 20
   end
 
   @testset "Steps write state during reconstruct" begin

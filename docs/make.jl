@@ -38,7 +38,7 @@ makedocs(
         ],
         "How to" => Any[
             "Saving and Loading Plans" => "generated/howto/saving.md",
-            "Custom Constructors and Preparation" => "generated/howto/constructors.md",
+            "Constructors and State" => "generated/howto/constructors.md",
             "Setting Properties" => "generated/howto/setting.md",
             "Observing and Linking Properties" => "generated/howto/observing.md",
             "Multi-Threading" => "generated/howto/multi_threading.md",

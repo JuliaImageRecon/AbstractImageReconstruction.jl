@@ -128,7 +128,7 @@ end
   scale::Float64 = 1.0
 end
 function AIR.perform(algo::M4Algo, x)
-  n = @cached :plan maxsize=3 m4_operator(algo.pre.numAverages)
+  n = @cached :shared maxsize=3 m4_operator(algo.pre.numAverages)
   return algo.scale * n * x
 end
 

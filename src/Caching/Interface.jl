@@ -1,29 +1,15 @@
-# The store of a plan is the store of its root plan
-cachestore(plan::RecoPlan) = getfield(root(plan), :caches)
-cachestore(algo::AbstractImageReconstructionAlgorithm) = algorithmstore(algo)
+cachestore(store::CacheStore) = store
+cachestore(algo::AbstractImageReconstructionAlgorithm) = internals(algo).caches
 
-# Called by `build`: the algorithm uses the store of the plan for `:plan` caches
-function setplanstore!(algo::AbstractImageReconstructionAlgorithm, plan::RecoPlan)
-  internals(algo).plancaches = cachestore(plan)
-  return algo
-end
-
-# Called by `build`: an algorithm nested in `outer` uses the stores of `outer`
-function sharecaches!(inner::AbstractImageReconstructionAlgorithm, outer::AbstractImageReconstructionAlgorithm)
-  internals(inner).caches = internals(outer).caches
-  internals(inner).plancaches = internals(outer).plancaches
-  return inner
-end
-
-const CacheOwner = Union{RecoPlan, AbstractImageReconstructionAlgorithm}
+const CacheOwner = Union{CacheStore, AbstractImageReconstructionAlgorithm}
 
 """
-    cachesize!(plan::RecoPlan, name::Symbol, n::Integer)
+    cachesize!(store::CacheStore, name::Symbol, n::Integer)
     cachesize!(algo::AbstractImageReconstructionAlgorithm, name::Symbol, n::Integer)
 
-Keep at most `n` results in the cache `name` of the plan store or of the algorithm store, instead of the `maxsize` of
-[`@cached`](@ref). Least recently used results beyond `n` are dropped right away; `n = 0` empties the cache and turns
-it off. Return `n`.
+Keep at most `n` results in the cache `name` of `store` or of the `:algorithm` store of `algo`, instead of the
+`maxsize` of [`@cached`](@ref). Least recently used results beyond `n` are dropped right away; `n = 0` empties the
+cache and turns it off. Return `n`.
 """
 function cachesize!(owner::CacheOwner, name::Symbol, n::Integer)
   n >= 0 || throw(ArgumentError("size of cache `$name` must be nonnegative, got $n"))
@@ -36,11 +22,11 @@ function cachesize!(owner::CacheOwner, name::Symbol, n::Integer)
 end
 
 """
-    empty!(plan::RecoPlan, name::Symbol)
+    empty!(store::CacheStore, name::Symbol)
     empty!(algo::AbstractImageReconstructionAlgorithm, name::Symbol)
 
-Drop all results of the cache `name` of the plan store or of the algorithm store and reset its numbers of hits and
-misses. Arrays computed afterwards have new origins, so caches that take them as inputs compute again.
+Drop all results of the cache `name` of `store` or of the `:algorithm` store of `algo` and reset its numbers of hits
+and misses. Arrays computed afterwards have new origins, so caches that take them as inputs compute again.
 """
 function Base.empty!(owner::CacheOwner, name::Symbol)
   store = cachestore(owner)
@@ -52,11 +38,11 @@ function Base.empty!(owner::CacheOwner, name::Symbol)
 end
 
 """
-    emptycaches!(plan::RecoPlan)
+    emptycaches!(store::CacheStore)
     emptycaches!(algo::AbstractImageReconstructionAlgorithm)
 
-Drop all results of all caches of the plan store or of the algorithm store, for example after a function used in a
-cached call was redefined or a file read by a cached step was changed.
+Drop all results of all caches of `store` or of the `:algorithm` store of `algo`, for example after a function used
+in a cached call was redefined or a file read by a cached step was changed.
 """
 function emptycaches!(owner::CacheOwner)
   store = cachestore(owner)
@@ -68,11 +54,11 @@ function emptycaches!(owner::CacheOwner)
 end
 
 """
-    cacheinfo(plan::RecoPlan)
+    cacheinfo(store::CacheStore)
     cacheinfo(algo::AbstractImageReconstructionAlgorithm)
 
-Return a vector with one named tuple per cache of the plan store or of the algorithm store, sorted by name, with the
-properties `name`, `scope` (of the `@cached` declaration), `hits`, `misses`, `entries` (number of results),
+Return a vector with one named tuple per cache of `store` or of the `:algorithm` store of `algo`, sorted by name, with
+the properties `name`, `scope` (of the `@cached` declaration), `hits`, `misses`, `entries` (number of results),
 `maxsize` and `bytes` (`Base.summarysize` of the results).
 """
 function cacheinfo(owner::CacheOwner)

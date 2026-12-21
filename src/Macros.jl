@@ -128,8 +128,9 @@ function statefield(macroname, name, ex, doc)
     throw(ArgumentError("`@state` marks fields of @reconstruction structs, not of $macroname struct $name"))
   end
   field = FieldSpec(ex, doc; isstate = true)
-  if isnothing(field) || field.default === notspecified
-    throw(ArgumentError("state field `$ex` of @reconstruction struct $name needs a default: `@state name::T = default`"))
+  if isnothing(field)
+    throw(ArgumentError("`@state` in @reconstruction struct $name expects a field, `@state name::T [= default]`, " *
+                        "got `$ex`"))
   end
   return field
 end
@@ -213,15 +214,25 @@ function _build_validation_method(spec::StructSpec)
   )
 end
 
-function _build_kwarg_constructor(spec::StructSpec)
+# With `prevalidate`, the `@validate` block checks the fields before construction instead of `validate!` after it, so
+# that an algorithm does not compute its state from invalid fields
+function _build_kwarg_constructor(spec::StructSpec; prevalidate::Bool = false)
   fields = filter(field -> !field.isstate, spec.fields)
   # A constructor without keywords would overwrite the positional one
   isempty(fields) && return :()
   kwargs = [kw(field) for field in fields]
+  names = [field.name for field in fields]
+  if prevalidate && !isnothing(spec.validate_body)
+    bindings = Expr(:block, (:($name = $name) for name in names)...)
+    before, after = Expr(:let, bindings, spec.validate_body), :()
+  else
+    before, after = :(), :($AbstractImageReconstruction.validate!(_value))
+  end
   return :(
     function $(spec.name)(; $(kwargs...))
-      _value = $(spec.name)($((field.name for field in fields)...))
-      $AbstractImageReconstruction.validate!(_value)
+      $before
+      _value = $(spec.name)($(names...))
+      $after
       return _value
     end
   )
@@ -463,12 +474,20 @@ function define_algorithm(mod::Module, spec::StructSpec; generate_constructor::B
 
   constructors = if generate_constructor
     names = [field.name for field in spec.fields if !field.isstate]
-    values = [field.isstate ? field.default : field.name for field in spec.fields]
+    state, internals = gensym("state"), gensym("internals")
+    values = map(spec.fields) do field
+      field.isstate || return field.name
+      default = field.default === notspecified ?
+        :($AbstractImageReconstruction.missingstate($(spec.name), $(QuoteNode(field.name)))) : field.default
+      return :(haskey($state, $(QuoteNode(field.name))) ? $state.$(field.name) : $default)
+    end
     quote
       function $(spec.name)($(names...))
-        return $(spec.name)($(values...), $AlgorithmInternals())
+        $internals = $AlgorithmInternals()
+        $state = $AbstractImageReconstruction.constructstate($(spec.name), (; $(names...)), $internals)
+        return $(spec.name)($(values...), $internals)
       end
-      $(_build_kwarg_constructor(spec))
+      $(_build_kwarg_constructor(spec; prevalidate = true))
       $(_build_fielddefaults(spec))
     end
   else
@@ -495,7 +514,7 @@ export @reconstruction
       "Optional field docstring"
       step::StepType
       setting::Type = default
-      @state name::Type = default
+      @state name::Type [= default]
       ...
       @validate begin
         ...
@@ -515,16 +534,21 @@ end
 ```
 
 Fields marked with [`@state`](@ref) hold data that the algorithm derives from its other fields, usually in
-[`prepare`](@ref AbstractImageReconstruction.prepare). They are not properties of plans and `==`, `hash`, `show` and
-the cache key of the algorithm ignore them.
+[`initstate`](@ref AbstractImageReconstruction.initstate). They are not properties of plans and `==`, `hash`, `show`
+and the cache key of the algorithm ignore them.
 
 The macro generates:
 - The struct with one hidden field `_internals::AlgorithmInternals`. Fields starting with `_` are not properties of
   plans.
-- A keyword constructor over the visible fields with their defaults, which calls `validate!`, and a positional
-  constructor over the visible fields. Both create fresh internals and set the state fields to their defaults.
+- A keyword constructor over the visible fields with their defaults and a positional constructor over the visible
+  fields. The keyword constructor first runs the `@validate` block on the visible fields, so that invalid fields fail
+  before any state is computed; without a `@validate` block it calls `validate!` on the constructed algorithm. Both
+  create the internals (see [`AlgorithmInternals`](@ref)), then call
+  [`initstate`](@ref AbstractImageReconstruction.initstate) with the stores of the internals in scope, and construct
+  the struct from the visible fields, the state and the internals, so that type parameters can come from state values.
+  State fields that `initstate` does not return take their defaults.
 - `AbstractImageReconstruction.internals(algo)`.
-- A `validate!` method (if `@validate` is used).
+- A `validate!` method (if `@validate` is used), for custom constructors.
 - Records of the defaults and docstrings of the fields, which printing a plan and [`fielddoc`](@ref) show (defaults
   only with the generated constructors).
 
@@ -534,7 +558,8 @@ A given supertype must be a subtype of `AbstractImageReconstructionAlgorithm`.
 
 - `constructor=true` (default) - Generate the keyword and positional constructors
 - `constructor=false` - No constructors generated. A custom constructor passes `@reconstruction_internals AlgoName`
-  (or `AlgorithmInternals()`) for the hidden field.
+  (or `AlgorithmInternals()`) for the hidden field and computes the state itself; cached steps and calls for it run in
+  [`withinternals(f, AlgoName, internals)`](@ref AbstractImageReconstruction.withinternals).
 
 # Examples
 
@@ -545,13 +570,14 @@ A given supertype must be a subtype of `AbstractImageReconstructionAlgorithm`.
   iterations::Int = 10
 end
 
-# Algorithm with state, filled by `prepare`
-@reconstruction mutable struct WeightedReconstruction{S} <: AbstractImageReconstructionAlgorithm
+# Algorithm with state computed at construction; `W` is inferred from the weights
+@reconstruction struct WeightedReconstruction{S, W} <: AbstractImageReconstructionAlgorithm
   solver::S
   "Weights computed from the solver"
-  @state weights::Union{Nothing, Vector{Float64}} = nothing
+  @state weights::W
 end
-AbstractImageReconstruction.prepare(algo::WeightedReconstruction) = algo.weights = computeweights(algo.solver)
+AbstractImageReconstruction.initstate(::Type{<:WeightedReconstruction}, fields) =
+  (; weights = computeweights(fields.solver))
 
 # Algorithm with a custom constructor
 @reconstruction constructor=false struct ScaledAlgorithm{T <: AbstractFloat} <: AbstractImageReconstructionAlgorithm
@@ -571,17 +597,20 @@ end
 
 export @state
 """
-    @state name::Type = default
+    @state name::Type [= default]
 
-Mark a field of a [`@reconstruction`](@ref) struct as state: data the algorithm derives from its other fields, for
-example in [`prepare`](@ref AbstractImageReconstruction.prepare), which [`build`](@ref) calls. A default is required.
-State fields are not properties of plans, so `RecoPlan`, `toPlan`, `build`, `savePlan`, `loadPlan`, `setAll!` and
-paths do not see them. The generated constructors set them to their defaults, evaluated anew for each construction.
+Mark a field of a [`@reconstruction`](@ref) struct as state: data the algorithm derives from its other fields. The
+generated constructors set the state fields that [`initstate`](@ref AbstractImageReconstruction.initstate) returns and
+the others to their defaults, evaluated anew for each construction. A state field without default that `initstate`
+does not return is an `ArgumentError` at construction. State fields are not properties of plans, so `RecoPlan`,
+`toPlan`, `build`, `savePlan`, `loadPlan`, `setAll!` and paths do not see them.
 `==`, `hash`, `show` and the cache key of the algorithm ignore them. A docstring before the field is kept like that of
 other fields.
 
-Steps may write state during [`reconstruct`](@ref), since calls on one algorithm run one at a time. An immutable struct
-holds state only in mutable containers, such as a `Ref` or a `Dict`.
+State that needs the inputs of a reconstruction is computed in the run: by a cached step or call in
+[`perform`](@ref AbstractImageReconstruction.perform), or written into the state during [`reconstruct`](@ref), since
+calls on one algorithm run one at a time. An immutable struct holds such state only in mutable containers, such as a
+`Ref` or a `Dict`.
 
 `@state` is only valid inside `@reconstruction`; `@parameter` and `@chain` reject it.
 """
@@ -594,7 +623,8 @@ export @reconstruction_internals
     @reconstruction_internals AlgoName
 
 Create the value of the hidden field of an algorithm defined with `@reconstruction constructor=false`, for use in a
-custom constructor: `AlgoName(fields..., @reconstruction_internals AlgoName)`.
+custom constructor: `AlgoName(fields..., @reconstruction_internals AlgoName)`. Its store for `:shared` caches is the one
+of the enclosing [`withcaches`](@ref), as for the generated constructors.
 """
 macro reconstruction_internals(type_name)
   return :($AlgorithmInternals())

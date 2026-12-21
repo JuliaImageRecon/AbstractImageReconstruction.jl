@@ -13,13 +13,16 @@ combination of the function and its arguments, including keyword arguments.
 
 - `:algorithm`: the cache lives in the algorithm and is shared by its runs. Allowed on steps that take the algorithm
   instance or its type, and on calls.
-- `:plan`: the cache lives in the plan and is shared by all algorithms built from the plan and from its copies. An
-  algorithm built without a plan keeps these results itself. Allowed on steps that take the algorithm type
-  (`::Type{<:MyAlgorithm}`) and on calls.
+- `:shared`: the cache lives in the store given to [`withcaches`](@ref) around the construction of the algorithm and
+  is shared by all algorithms constructed with that store (for example, all algorithms built from one plan and its
+  copies). An algorithm constructed without such a store keeps these results in its `:algorithm` store. Allowed on
+  steps that take the algorithm type (`::Type{<:MyAlgorithm}`) and on calls.
 
-Results are cached in a run of an algorithm ([`reconstruct`](@ref), `lock(f, algo)` and `prepare` in
-[`build`](@ref)), including tasks spawned in it. A run within a run uses the caches of the outer run. Outside of a run,
-the step or call computes its result without caching.
+Results are cached in a run of an algorithm ([`reconstruct`](@ref) and `lock(f, algo)`), in
+[`initstate`](@ref AbstractImageReconstruction.initstate) during the construction of an algorithm and in
+[`withinternals`](@ref AbstractImageReconstruction.withinternals), including tasks spawned in them. A run of an
+algorithm within the run of another uses the stores of the inner algorithm. Outside of these, the step or call computes
+its result without caching.
 
 # Options
 
@@ -27,9 +30,9 @@ the step or call computes its result without caching.
   creates the cache in a store sets its size; other declarations with the same name do not change it.
   [`cachesize!`](@ref) overrides it.
 - `name`: name of the cache. Default: the parameter type without type parameters for steps, the function name for
-  calls. Steps and calls with the same name whose caches live in the same store share a cache. An algorithm built
-  without a plan keeps its `:plan` caches in its own store, so there `:plan` and `:algorithm` caches of one name are
-  one cache.
+  calls. Steps and calls with the same name whose caches live in the same store share a cache. An algorithm
+  constructed without a shared store keeps its `:shared` caches in its `:algorithm` store, so there `:shared` and
+  `:algorithm` caches of one name are one cache.
 - `key`: an expression of the arguments that replaces the whole default key, for example `key = (params, freqs)`.
 
 # Keys
@@ -40,9 +43,10 @@ call of the function and all arguments. Keys are compared with `isequal`. Each v
 1. Its origin: an array that a cache of the same store computed, also inside tuples, named tuples and struct fields of
    a result up to a depth of 3, enters with the key of that result. The array itself is not read. A copy, view or other
    derived array has no origin. An input array that a result returns keeps its own key entry and gets no origin.
-   Arrays computed after [`empty!`](@ref Base.empty!(::Union{RecoPlan, AbstractImageReconstructionAlgorithm}, ::Symbol))
-   or [`emptycaches!`](@ref) of their store have new origins. Origins of `:algorithm` caches are used only within the
-   same algorithm, origins of `:plan` caches in all caches of the run.
+   Arrays computed after
+   [`empty!`](@ref Base.empty!(::Union{CacheStore, AbstractImageReconstructionAlgorithm}, ::Symbol)) or
+   [`emptycaches!`](@ref) of their store have new origins. Origins of `:algorithm` caches are used only within the
+   same algorithm, origins of `:shared` caches in all caches of the run.
 2. [`cachekey`](@ref AbstractImageReconstruction.cachekey) of the value, defined by packages.
 3. Defaults: numbers, strings, symbols, types, `nothing`, `missing` and named functions by value; tuples, named
    tuples, immutable structs, closures and parameters by their type and fields; algorithms by their type and visible
@@ -68,12 +72,12 @@ that waits for the key its parent is computing deadlocks: this is not detected.
 # Examples
 
 ```julia
-@cached :plan maxsize=3 function (params::WeightingParams)(::Type{<:MyAlgorithm}, freqs)
+@cached :shared maxsize=3 function (params::WeightingParams)(::Type{<:MyAlgorithm}, freqs)
   ...
 end
 
 function AbstractImageReconstruction.perform(algo::MyAlgorithm, data)
-  S, grid = @cached :plan maxsize=3 loadmatrix(algo.sf, algo.freqs)
+  S, grid = @cached :shared maxsize=3 loadmatrix(algo.sf, algo.freqs)
   ...
 end
 ```
@@ -84,12 +88,12 @@ end
 
 function expandcached(mod::Module, args)
   if length(args) < 2
-    throw(ArgumentError("@cached expects a scope (:algorithm or :plan), options and a method definition or a call"))
+    throw(ArgumentError("@cached expects a scope (:algorithm or :shared), options and a method definition or a call"))
   end
   scopeexpr = args[1]
   scope = scopeexpr isa QuoteNode ? scopeexpr.value : nothing
-  if !(scope in (:algorithm, :plan))
-    throw(ArgumentError("@cached expects the scope :algorithm or :plan as first argument, got `$scopeexpr`"))
+  if !(scope in (:algorithm, :shared))
+    throw(ArgumentError("@cached expects the scope :algorithm or :shared as first argument, got `$scopeexpr`"))
   end
   options = parsecachedoptions(args[2:end-1])
   target = args[end]
@@ -224,8 +228,8 @@ function expandmethod(scope::Symbol, options, def)
 
   _, algoannotation, _ = argumentparts(rest[1])
   takestype = !isnothing(algoannotation) && istypeannotation(algoannotation)
-  if scope === :plan && !takestype
-    throw(ArgumentError("@cached :plan on a step of $paramstype whose method takes the algorithm instance; " *
+  if scope === :shared && !takestype
+    throw(ArgumentError("@cached :shared on a step of $paramstype whose method takes the algorithm instance; " *
                         "use :algorithm or take the type, `::Type{<:MyAlgorithm}`"))
   end
 

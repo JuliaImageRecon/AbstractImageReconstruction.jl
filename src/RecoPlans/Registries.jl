@@ -23,8 +23,8 @@ keywords with [`setAll!`](@ref), build it and reconstruct the `inputs` with the 
 
 With `cache = true`, the registry of `m` keeps the plan as loaded, with its plan store, by its file and the
 modification time of the file. Each call works on a `copy` of the kept plan, which shares the plan store: results of
-`:plan` caches (see [`@cached`](@ref)) are reused by later calls, and the keywords of one call do not carry over to the
-next. A changed file is loaded again. [`emptycaches!(m)`](@ref emptycaches!(::AbstractPlanStyle)) removes the kept
+`:shared` caches (see [`@cached`](@ref)) are reused by later calls, and the keywords of one call do not carry over to
+the next. A changed file is loaded again. [`emptycaches!(m)`](@ref emptycaches!(::AbstractPlanStyle)) removes the kept
 plans.
 """
 function reconstruct(style::AbstractPlanStyle, name::AbstractString, inputs...; cache::Bool = false, kwargs...)

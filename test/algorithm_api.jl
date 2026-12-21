@@ -447,76 +447,55 @@ end
   end
 end
 
-@testset "prepare" begin
-  @reconstruction struct ApiPreparedAlgo <: AbstractTestBase
+@testset "initstate" begin
+  @reconstruction struct ApiStateAlgo <: AbstractTestBase
     calls::Base.RefValue{Int} = Ref(0)
-    ready_during_prepare::Base.RefValue{Any} = Ref{Any}(missing)
     factor::Int = 2
+    @state scaled::Int
   end
-  function AIR.prepare(algo::ApiPreparedAlgo)
-    algo.calls[] += 1
-    algo.ready_during_prepare[] = isready(algo)
-    return :ignored
+  function AIR.initstate(::Type{<:ApiStateAlgo}, fields::NamedTuple)
+    fields.calls[] += 1
+    return (; scaled = 10 * fields.factor)
   end
-  AIR.perform(algo::ApiPreparedAlgo, x) = algo.factor * x
+  AIR.perform(algo::ApiStateAlgo, x) = algo.scaled * x
 
-  @reconstruction struct ApiUnpreparedAlgo <: AbstractTestBase
+  @reconstruction struct ApiStatelessAlgo <: AbstractTestBase
     factor::Int = 2
   end
 
   @testset "Default" begin
-    @test AIR.prepare(ApiUnpreparedAlgo()) === nothing
-    @test build(RecoPlan(ApiUnpreparedAlgo)) isa ApiUnpreparedAlgo
+    @test AIR.initstate(ApiStatelessAlgo, (factor = 2,)) === (;)
+    @test build(RecoPlan(ApiStatelessAlgo)) isa ApiStatelessAlgo
   end
 
-  @testset "Called by build" begin
+  @testset "Called once by each construction" begin
     calls = Ref(0)
-    plan = RecoPlan(ApiPreparedAlgo; calls = calls)
-    algo = build(plan)
-    # build returns the algorithm, not the result of prepare
-    @test algo isa ApiPreparedAlgo
+    algo = ApiStateAlgo(calls = calls)
     @test calls[] == 1
-    # prepare runs in a turn of the algorithm
-    @test algo.ready_during_prepare[] === false
-    @test isready(algo)
-    @test reconstruct(algo, 2) == 4
+    @test algo.scaled == 20
+    @test reconstruct(algo, 2) == 40
     @test calls[] == 1
-
-    build(plan)
+    ApiStateAlgo(calls, 3)
     @test calls[] == 2
+    plan = RecoPlan(ApiStateAlgo; calls = calls)
+    @test build(plan).scaled == 20
+    @test calls[] == 3
+    build(plan)
+    @test calls[] == 4
   end
 
-  @testset "Calling the algorithm itself inside prepare throws" begin
-    @reconstruction struct ApiSelfPreparingAlgo <: AbstractTestBase
-      mode::Symbol = :reconstruct
-    end
-    AIR.perform(::ApiSelfPreparingAlgo, x) = x
-    function AIR.prepare(algo::ApiSelfPreparingAlgo)
-      algo.mode === :reconstruct ? reconstruct(algo, 1) : lock(() -> 1, algo)
-      return nothing
-    end
-    for mode in (:reconstruct, :lock)
-      status, err = run_with_timeout(() -> build(RecoPlan(ApiSelfPreparingAlgo; mode = mode)); timeout = 10.0)
-      @test status === :error
-      @test err isa ArgumentError
-    end
-  end
-
-  @testset "Nested algorithms are prepared" begin
-    @reconstruction struct ApiPreparedOuter{I} <: AbstractTestBase
+  @testset "Nested algorithms are constructed first" begin
+    @reconstruction struct ApiStateOuter{I} <: AbstractTestBase
       inner::I
-      calls::Base.RefValue{Int} = Ref(0)
+      @state innerscaled::Int
     end
-    AIR.prepare(algo::ApiPreparedOuter) = (algo.calls[] += 1; nothing)
+    AIR.initstate(::Type{<:ApiStateOuter}, fields::NamedTuple) = (; innerscaled = fields.inner.scaled)
 
     inner_calls = Ref(0)
-    outer_calls = Ref(0)
-    # The keyword constructor of RecoPlan sets only the outer `calls`, not `inner.calls`
-    plan = RecoPlan(ApiPreparedOuter; inner = RecoPlan(ApiPreparedAlgo; calls = inner_calls), calls = outer_calls)
-    algo = build(plan)
-    @test algo.inner isa ApiPreparedAlgo
+    algo = build(RecoPlan(ApiStateOuter; inner = RecoPlan(ApiStateAlgo; calls = inner_calls, factor = 3)))
+    @test algo.inner isa ApiStateAlgo
     @test inner_calls[] == 1
-    @test outer_calls[] == 1
+    @test algo.innerscaled == 30
   end
 end
 
@@ -947,7 +926,7 @@ end
     @test name in exported
   end
   if VERSION >= v"1.11"
-    for name in (:perform, :prepare, :algorithmtype, :internals, :AlgorithmInternals)
+    for name in (:perform, :initstate, :algorithmtype, :internals, :AlgorithmInternals)
       @test Base.ispublic(AbstractImageReconstruction, name)
     end
   end

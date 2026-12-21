@@ -54,7 +54,7 @@ resize_to_layout!(fig)
 fig
 
 # With `cache = true`, the registry keeps the plan as loaded, together with its plan store, by the file and its
-# modification time. Each call works on a copy of the kept plan, which shares the store: results of `:plan` caches
+# modification time. Each call works on a copy of the kept plan, which shares the store: results of `:shared` caches
 # (see the how-to on caching) are reused by the next calls, while the keywords of one call do not carry over to the
 # next. A changed file is loaded again. Results are kept within the `maxsize` of each cache, so calls whose keywords
 # alternate between values that enter a cache key compute again; `cachesize!` on the kept plan's store keeps more.

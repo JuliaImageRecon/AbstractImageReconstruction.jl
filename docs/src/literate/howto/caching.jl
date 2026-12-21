@@ -3,10 +3,9 @@ include("../../literate/example/example_include_all.jl") #hide
 # # Caching Results
 
 # Results that are expensive to compute from the settings, such as the projector of the iterative Radon reconstruction
-# or a system matrix loaded from a file, can be cached. A cache keeps them across rebuilds of an algorithm and across
-# the algorithms built from a plan, while a state field (see [Custom Constructors and Preparation](constructors.md))
-# holds data of one algorithm. The `@cached` macro declares a cache for a step or for a single call. A sweep over a solver
-# parameter then reuses the operator.
+# or a system matrix loaded from a file, can be cached. A cache keeps them across runs and constructions of algorithms,
+# while a state field (see [Constructors and State](constructors.md)) holds data of one algorithm. The `@cached` macro
+# declares a cache for a step or for a single call. A sweep over a solver parameter then reuses the operator.
 
 # ## Caching a call
 
@@ -21,7 +20,7 @@ end
 
 function AbstractImageReconstruction.perform(algo::CachedRadonAlgorithm, data::AbstractArray{T, 4}) where {T}
   sinograms = algo.pre(CachedRadonAlgorithm, data)
-  op = @cached :plan maxsize=2 radonoperator(algo.reco.shape, algo.reco.angles, size(sinograms, 1))
+  op = @cached :shared maxsize=2 radonoperator(algo.reco.shape, algo.reco.angles, size(sinograms, 1))
   return algo.reco(CachedRadonAlgorithm, op, sinograms)
 end
 
@@ -29,13 +28,32 @@ end
 # number of detector cells. A change of one of them computes a new operator. `maxsize = 2` keeps the two most
 # recently used operators; the default is one. The cache is named after the function, `radonoperator`.
 
-# The scope `:plan` keeps the results in the plan: all algorithms built from the plan and from its copies share them.
-# The scope `:algorithm` keeps them in the algorithm, shared by its runs only.
+# ## Choosing a scope
+
+# The scope `:algorithm` keeps the results in a store of the algorithm, shared by its runs only. The scope `:shared`
+# keeps them in the store of the context in which the algorithm was constructed: `withcaches(f, store)` constructs the
+# algorithms in `f` with the `CacheStore` `store`, and all of them share their `:shared` results. An algorithm
+# constructed outside of `withcaches` keeps its `:shared` results in its own store; this holds also for algorithms
+# nested in another by direct construction, which share their `:shared` results only when constructed in one
+# `withcaches` context.
+pre = RadonPreprocessingParameters(frames = collect(1:1))
+store = CacheStore()
+for iterations in [1, 2]
+  reco = IterativeRadonReconstructionParameters(; eltype = eltype(sinograms), angles = angles, iterations,
+    shape = size(images)[1:3], reg = [L2Regularization(0.001)], solver = CGNR)
+  algo = withcaches(() -> CachedRadonAlgorithm(pre, reco), store)
+  reconstruct(algo, sinograms)
+end
+
+# `cacheinfo` lists the caches of a store or of an algorithm with their hits, misses, number of results, maximum size
+# and memory use. The operator was computed once and found once:
+cacheinfo(store)
 
 # ## Sweeping a solver parameter
 
-# We sweep over the number of iterations. Each `build` creates a new algorithm, but all of them use the operator
-# cached in the plan:
+# A plan provides the store for the algorithms built from it: `build` constructs them in `withcaches` with the store of
+# the plan, which its copies share. We sweep over the number of iterations. Each `build` creates a new algorithm, but
+# all of them use the operator cached in the plan:
 pre = RecoPlan(RadonPreprocessingParameters; frames = collect(1:1))
 reco = RecoPlan(IterativeRadonReconstructionParameters; eltype = eltype(sinograms), angles = angles,
   shape = size(images)[1:3], iterations = 1, reg = [L2Regularization(0.001)], solver = CGNR)
@@ -47,8 +65,7 @@ for iterations in [1, 2, 5]
   reconstruct(algo, sinograms)
 end
 
-# `cacheinfo` lists the caches of a plan or of an algorithm with their hits, misses, number of results, maximum size
-# and memory use. The operator was computed once and found twice:
+# The operator was computed once and found twice:
 cacheinfo(plan)
 
 # Sweeps with `PlanSweep` work the same way, since copies of a plan share its caches:
@@ -66,7 +83,7 @@ first(filter(c -> c.name === :radonoperator, cacheinfo(plan))).hits
   angles::Vector{Float64}
 end
 
-@cached :plan function (params::RadonOperatorParameters)(::Type{<:AbstractRadonAlgorithm}, nu::Int)
+@cached :shared function (params::RadonOperatorParameters)(::Type{<:AbstractRadonAlgorithm}, nu::Int)
   return radonoperator(params.shape, params.angles, nu)
 end
 
@@ -74,8 +91,8 @@ end
 # after the parameter type, `RadonOperatorParameters`. Long and short method definitions, `where` clauses, default
 # arguments, keyword arguments and `return` are supported.
 
-# Results are only cached within a run of an algorithm: in `reconstruct`, in `lock(f, algo)` and in `prepare` during
-# `build`. Outside of a run the step computes its result each time:
+# Results are only cached within a run of an algorithm, in `reconstruct` and in `lock(f, algo)`, and in `initstate`
+# during its construction. Outside of these the step computes its result each time:
 opparams = RadonOperatorParameters(shape = size(images)[1:3], angles = angles)
 opparams(CachedRadonAlgorithm, 48) === opparams(CachedRadonAlgorithm, 48)
 
@@ -85,7 +102,7 @@ op1 = lock(() -> opparams(CachedRadonAlgorithm, 48), algo)
 op2 = lock(() -> opparams(CachedRadonAlgorithm, 48), algo)
 op1 === op2
 
-# The scope `:plan` requires a step that takes the algorithm type. A step that takes the algorithm instance can only
+# The scope `:shared` requires a step that takes the algorithm type. A step that takes the algorithm instance can only
 # use the scope `:algorithm`.
 
 # ## Keying arrays
@@ -118,8 +135,8 @@ AbstractImageReconstruction.cachekey(file::SinogramFile) = (file.path, mtime(fil
 end
 
 function AbstractImageReconstruction.perform(algo::FileRadonAlgorithm, file::SinogramFile)
-  data = @cached :plan loadsinograms(file)
-  return @cached :plan name=:preprocessing algo.pre(FileRadonAlgorithm, data)
+  data = @cached :shared loadsinograms(file)
+  return @cached :shared name=:preprocessing algo.pre(FileRadonAlgorithm, data)
 end
 
 fileplan = RecoPlan(FileRadonAlgorithm; pre = RecoPlan(RadonPreprocessingParameters; numAverages = 5))
@@ -132,8 +149,8 @@ reconstruct(filealgo, file) === averaged
 # the data has no origin, and as a large array without a key it is an error:
 try
   lock(filealgo) do
-    data = @cached :plan loadsinograms(file)
-    @cached :plan sum(copy(data))
+    data = @cached :shared loadsinograms(file)
+    @cached :shared sum(copy(data))
   end
 catch e
   e
@@ -152,7 +169,7 @@ lock(() -> (@cached :algorithm maximum(byidentity(sinograms))), filealgo)
 # The option `key` lists what identifies the result, here only the size of the array:
 lock(() -> (@cached :algorithm key = (size(sinograms),) length(sinograms)), filealgo)
 
-# For a step, `@cached :plan key = (params, nu) function (params::P)(::Type{<:A}, nu, S)` ignores the argument `S`.
+# For a step, `@cached :shared key = (params, nu) function (params::P)(::Type{<:A}, nu, S)` ignores the argument `S`.
 
 # A modality selects the `cachekey` methods that apply: a package defines a subtype of `AbstractModality`, returns
 # it from `AbstractImageReconstruction.modality` for its algorithm types, and defines
@@ -160,7 +177,8 @@ lock(() -> (@cached :algorithm key = (size(sinograms),) length(sinograms)), file
 
 # ## Sizing and emptying caches
 
-# `cachesize!` overrides the `maxsize` of a cache for a plan or an algorithm; a size of zero turns the cache off:
+# `cachesize!` overrides the `maxsize` of a cache for a store, a plan or an algorithm; a size of zero turns the cache
+# off:
 cachesize!(plan, :radonoperator, 4)
 first(filter(c -> c.name === :radonoperator, cacheinfo(plan))).maxsize
 

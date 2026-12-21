@@ -109,6 +109,7 @@ end
   include("algorithm_state.jl")
   include("algorithm_running.jl")
   include("caching.jl")
+  include("construction.jl")
   include("reco_plan.jl")
   include("struct_transforms.jl")
   include("reco_plan_sweeps.jl")

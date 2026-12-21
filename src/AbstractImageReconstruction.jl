@@ -15,10 +15,10 @@ import Base: getindex, setindex!
 
 include("AlgorithmInterface.jl")
 include("StructTransforms.jl")
+include("Caching/Caching.jl")
 include("Modalities.jl")
 include("RecoPlans/RecoPlans.jl")
-include("Caching/Caching.jl")
 
-@compat public perform, prepare, internals, algorithmtype, fielddefaults
+@compat public perform, initstate, withinternals, internals, algorithmtype, fielddefaults
 
 end # module

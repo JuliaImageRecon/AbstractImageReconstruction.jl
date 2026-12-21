@@ -56,11 +56,11 @@ mutable struct RecoPlan{T} <: AbstractRecoPlan{T}
   const properties::Dict{Symbol, PlanProperty}
   # Listeners registered by path from this plan, see `on(f, plan, path)`
   const observers::Vector{Any}
-  # Store of the `:plan` caches; subplans use the store of their root
+  # Store of the `:shared` caches of built algorithms; subplans use the store of their root
   caches::CacheStore
   function RecoPlan{T}() where {T<:PlanTarget}
     properties = Dict{Symbol, PlanProperty}(name => PlanProperty() for name in visiblefields(T))
-    return new{T}(nothing, properties, Any[], CacheStore(:plan))
+    return new{T}(nothing, properties, Any[], CacheStore())
   end
 end
 
@@ -492,18 +492,15 @@ export build
 
 Recursively build a plan from a `RecoPlan` by converting all properties to their actual values using keyword argument
 constructors. Missing properties are left out, so that the constructor uses its defaults. An error of a constructor is
-thrown as a [`PlanError`](@ref) with the path of the plan and its required properties without value. Errors of
-`prepare` are thrown as they are.
+thrown as a [`PlanError`](@ref) with the path of the plan and its required properties without value.
 
-An algorithm is then prepared with [`prepare`](@ref AbstractImageReconstruction.prepare) in a turn of the algorithm.
-It uses the cache store of the root plan for `:plan` caches, see [`@cached`](@ref). Algorithms nested in an algorithm
-(as fields of it or of its parameters) share the caches of the outer algorithm, as they do in nested runs. They are
-prepared in the turn of the outer algorithm, innermost first, before the outer algorithm.
+The values are constructed in [`withcaches`](@ref) with the cache store of the root plan: all algorithms built from the
+plan and from its copies share their `:shared` caches, see [`@cached`](@ref).
 """
-build(plan::RecoPlan{T}) where {T<:PlanTarget} = finish(construct(plan), plan)
+build(plan::RecoPlan{T}) where {T<:PlanTarget} = withcaches(() -> construct(plan), cachestore(plan))
 build(plans::AbstractArray{<:RecoPlan}) = map(build, plans)
 
-# Construct the value of a plan and its nested plans without preparing algorithms
+# Construct the value of a plan and its nested plans
 function construct(plan::RecoPlan{T}) where {T<:PlanTarget}
   fields = Dict{Symbol, Any}()
   for name in propertynames(plan)
@@ -527,62 +524,30 @@ function construct(plan::RecoPlan{T}) where {T<:PlanTarget}
     throw(PlanError(pathto(plan), cause, String.(required)))
   end
 end
-construct(plans::AbstractArray{<:RecoPlan}) = map(construct, plans)
+
+# The store of a plan is the store of its root plan
+cachestore(plan::RecoPlan) = getfield(root(plan), :caches)
+
+"""
+    cachesize!(plan::RecoPlan, name::Symbol, n::Integer)
+    empty!(plan::RecoPlan, name::Symbol)
+    emptycaches!(plan::RecoPlan)
+    cacheinfo(plan::RecoPlan)
+
+[`cachesize!`](@ref), [`empty!`](@ref Base.empty!(::Union{CacheStore, AbstractImageReconstructionAlgorithm}, ::Symbol)),
+[`emptycaches!`](@ref) and [`cacheinfo`](@ref) on the cache store of the root plan of `plan`, which [`build`](@ref)
+uses for `:shared` caches.
+"""
+cachesize!(plan::RecoPlan, name::Symbol, n::Integer) = cachesize!(cachestore(plan), name, n)
+Base.empty!(plan::RecoPlan, name::Symbol) = (empty!(cachestore(plan), name); plan)
+emptycaches!(plan::RecoPlan) = (emptycaches!(cachestore(plan)); plan)
+cacheinfo(plan::RecoPlan) = cacheinfo(cachestore(plan))
 
 # Properties without value and without a default, if the defaults of the type are known
 function requiredmissing(plan::RecoPlan{T}) where {T}
   defaults = fielddefaults(T)
   isnothing(defaults) && return Symbol[]
   return Symbol[name for name in propertynames(plan) if ismissing(plan, name) && !haskey(defaults, name)]
-end
-
-# Prepare the outermost algorithms of a built value, each with its nested algorithms
-function finish(value, plan)
-  outer = value isa AbstractImageReconstructionAlgorithm ? Any[value] : outeralgorithms!(Any[], value)
-  foreach(algo -> prepareall(algo, plan), outer)
-  return value
-end
-
-function prepareall(algo::AbstractImageReconstructionAlgorithm, plan)
-  setplanstore!(algo, plan)
-  nested = nestedalgorithms!(Any[], algo)
-  foreach(inner -> sharecaches!(inner, algo), nested)
-  lock(algo) do
-    for inner in nested
-      with(() -> prepare(inner), cachescope(inner))
-    end
-    prepare(algo)
-  end
-  return algo
-end
-
-# Values below a node of a built plan that can contain algorithms
-planchildren(x::AbstractImageReconstructionAlgorithm) = Any[getfield(x, f) for f in visiblefields(typeof(x))]
-planchildren(x::AbstractImageReconstructionParameters) = Any[getfield(x, i) for i in 1:nfields(x) if isdefined(x, i)]
-planchildren(x::Union{AbstractArray, Tuple}) = isbitstype(eltype(x)) ? () : x
-planchildren(x) = ()
-
-# Algorithms below `x` that are not nested in another algorithm below `x`
-function outeralgorithms!(found::Vector{Any}, x)
-  for child in planchildren(x)
-    if child isa AbstractImageReconstructionAlgorithm
-      any(a -> a === child, found) || push!(found, child)
-    else
-      outeralgorithms!(found, child)
-    end
-  end
-  return found
-end
-
-# All algorithms below `x`, innermost first
-function nestedalgorithms!(found::Vector{Any}, x)
-  for child in planchildren(x)
-    nestedalgorithms!(found, child)
-    if child isa AbstractImageReconstructionAlgorithm && !any(a -> a === child, found)
-      push!(found, child)
-    end
-  end
-  return found
 end
 
 export toPlan

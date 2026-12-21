@@ -10,7 +10,7 @@ The main design idea is:
 
 * Algorithms (`AbstractImageReconstructionAlgorithm`) are runnable reconstructions. Their fields are their steps and settings, and their `perform` method passes the data through the steps.
 * Parameters (`AbstractImageReconstructionParameters`) represent configurable processing steps. Parameters are callable objects that define how data is processed by an algorithm.
-* Plans (`RecoPlan`) are mutable, serializable blueprints for algorithms and parameters that can be partially specified, inspected, modified, and built into concrete algorithms.
+* Plans (`RecoPlan`) are mutable, serializable blueprints for algorithms and parameters that can be partially specified, inspected, modified, and built into concrete algorithms. They are a layer on top of algorithms: an algorithm constructed directly works fully without a plan.
 
 Algorithms can be extended either by defining new parameter types (new processing steps) for existing algorithms, or by introducing new algorithm structs when a different sequence of steps is required.
 
@@ -121,7 +121,7 @@ When implementing custom algorithms without the provided macros, you must also i
 - `AbstractImageReconstruction.internals(algo)` - Return the `AlgorithmInternals` that the algorithm holds
 - A keyword constructor over the fields, which `build` uses
 
-Optionally, `AbstractImageReconstruction.prepare(algo)` computes results after `build` constructed the algorithm.
+Optionally, `AbstractImageReconstruction.initstate(AlgorithmType, fields)` computes the state fields of an algorithm when it is constructed.
 
 ### Advanced topics
 
@@ -148,14 +148,14 @@ Save and load plans as TOML files of a modality:
 - Connect listeners to interactive applications for generic reconstruction UIs
 - See [Observing and Linking Properties](generated/howto/observing.md)
 
-#### Custom constructors and preparation
+#### Constructors and state
 
 Advanced construction patterns:
 
 - `@validate` blocks for checking the fields of an algorithm
-- `prepare` for computing results after `build`
+- `@state` fields computed by `initstate` when an algorithm is constructed, also as type parameters
 - Custom constructors for type-dependent construction
-- See [Custom Constructors and Preparation](generated/howto/constructors.md)
+- See [Constructors and State](generated/howto/constructors.md)
 
 #### Multi-threading
 

@@ -2,24 +2,33 @@
 This page contains documentation of the public API of the AbstractImageReconstruction. In the Julia
 REPL one can access this documentation by entering the help mode with `?`
 
-## Algorithms and Parameters
+## Core
+
+Algorithms are constructed and run without plans; plans, modalities and plan files are layers on top.
+
+### Algorithms and parameters
 
 ```@docs
 AbstractImageReconstruction.AbstractImageReconstructionAlgorithm
 AbstractImageReconstruction.AbstractImageReconstructionParameters
 AbstractImageReconstruction.@reconstruction
-AbstractImageReconstruction.@state
 AbstractImageReconstruction.@parameter
 AbstractImageReconstruction.@chain
 AbstractImageReconstruction.validate!
 ```
 
-## Running Algorithms
+### State
+
+```@docs
+AbstractImageReconstruction.@state
+AbstractImageReconstruction.initstate
+```
+
+### Running algorithms
 
 ```@docs
 AbstractImageReconstruction.reconstruct
 AbstractImageReconstruction.perform
-AbstractImageReconstruction.prepare
 AbstractImageReconstruction.algorithmtype
 Base.isready(::AbstractImageReconstructionAlgorithm)
 Base.wait(::AbstractImageReconstructionAlgorithm)
@@ -32,27 +41,31 @@ Algorithms defined without `@reconstruction` hold an `AlgorithmInternals` and im
 AbstractImageReconstruction.AlgorithmInternals
 AbstractImageReconstruction.internals
 AbstractImageReconstruction.@reconstruction_internals
+AbstractImageReconstruction.withinternals
 ```
 
-## Caching
+### Caching
 
 ```@docs
 AbstractImageReconstruction.@cached
+AbstractImageReconstruction.CacheStore
+AbstractImageReconstruction.withcaches
 AbstractImageReconstruction.byidentity
 AbstractImageReconstruction.bycontents
 AbstractImageReconstruction.cachekey
-AbstractImageReconstruction.cachesize!
-Base.empty!(::Union{RecoPlan, AbstractImageReconstructionAlgorithm}, ::Symbol)
+AbstractImageReconstruction.cachesize!(::Union{CacheStore, AbstractImageReconstructionAlgorithm}, ::Symbol, ::Integer)
+Base.empty!(::Union{CacheStore, AbstractImageReconstructionAlgorithm}, ::Symbol)
 AbstractImageReconstruction.emptycaches!
 AbstractImageReconstruction.cacheinfo
 ```
 
-## RecoPlan
+## Plans
 
 ```@docs
 AbstractImageReconstruction.RecoPlan
 AbstractImageReconstruction.toPlan
 AbstractImageReconstruction.build
+cachesize!(::RecoPlan, ::Symbol, ::Integer)
 Base.propertynames(::RecoPlan)
 Base.getproperty(::RecoPlan, ::Symbol)
 Base.getindex(::RecoPlan, ::Symbol)
@@ -94,7 +107,9 @@ AbstractImageReconstruction.parentproperty
 AbstractImageReconstruction.parentproperties
 ```
 
-## Modalities and registries
+## Modalities and plan files
+
+### Modalities and registries
 
 ```@docs
 AbstractImageReconstruction.AbstractModality
@@ -112,7 +127,7 @@ AbstractImageReconstruction.testplans
 `RecoPlan(m, name)` and `reconstruct(m, name, data)` are documented with [`RecoPlan`](@ref) and
 [`reconstruct`](@ref), `emptycaches!(m)` with [`emptycaches!`](@ref).
 
-## Plan files
+### Plan files
 
 ```@docs
 AbstractImageReconstruction.savePlan
