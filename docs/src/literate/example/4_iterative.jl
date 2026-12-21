@@ -23,20 +23,19 @@ end
 # The parameters of this struct can be grouped into three categories. The solver type just specifies which solver to use. The number of iterations and the regularization term could be abstracted into a nested `AbstractRadonParameters` which describes the parameters for the solver. Lastly the shape and angles are required to construct the linear operator.
 
 # The regularization terms are structs of RegularizedLeastSquares. Plan files hold values that the modality knows how to
-# write, so our modality `Radon` saves the terms with `lower` and reads them with `lift`. Since `reg` has an abstract
-# element type, each term is saved with its type, written with the default `lower` for types. The constructors of
-# RegularizedLeastSquares take the fields without the type parameters:
+# write, so our modality `Radon` saves the terms with `lower` and reads them with `lift`. The fields describe each term,
+# so StructUtils converts a term to a dictionary of its fields and back. The constructors of RegularizedLeastSquares
+# take the fields without the type parameters, hence the type without its parameters in `lift`. `StructUtils.make`
+# builds a type without fields, such as `PositiveRegularization`, by calling `lift`, so `lift` returns `T()` for such a
+# type itself:
 using AbstractImageReconstruction.StructUtils
-function StructUtils.lower(m::Radon, reg::AbstractRegularization)
-  table = Dict{String, Any}(string(name) => getfield(reg, name) for name in fieldnames(typeof(reg)))
-  table["_type"] = StructUtils.lower(m, typeof(reg))
-  return table
+StructUtils.lower(::Radon, reg::AbstractRegularization) = StructUtils.make(Dict{String, Any}, reg)
+function StructUtils.lift(::Radon, ::Type{T}, source::AbstractDict) where {T <: AbstractRegularization}
+  Base.issingletontype(T) && return T(), source
+  return StructUtils.make(Radon(), Base.typename(T).wrapper, source)
 end
-function StructUtils.lift(m::Radon, ::Type{<:AbstractRegularization}, source::AbstractDict)
-  T, _ = StructUtils.lift(m, Type{<:AbstractRegularization}, source["_type"])
-  fields = (first(StructUtils.lift(m, fieldtype(T, name), source[string(name)])) for name in fieldnames(T))
-  return Base.typename(T).wrapper(fields...), source
-end
+# Since `reg` has an abstract element type, AbstractImageReconstruction saves the type of each term with it and calls
+# `lift` with that type.
 
 # We write the reconstruction step with the operator as a given argument. The solver works on vectors, hence `vec` and the reshaping into the result:
 function (params::IterativeRadonReconstructionParameters{T})(::Type{<:AbstractIterativeRadonAlgorithm}, op, data::AbstractArray{T, 4}) where {T}

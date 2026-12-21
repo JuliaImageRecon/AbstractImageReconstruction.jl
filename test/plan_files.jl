@@ -218,8 +218,9 @@ end
     @test dict["angles"] == ["1.0 deg", "2.5 deg"]
     @test dict["complex"] == [1.0, 2.0]
     @test dict["spec"] == Dict("n" => 2, "name" => "s", "weights" => [1.0])
-    # A `_type` entry of the modality in a value is not read as a plan
-    @test dict["shapes"] == [Dict("_type" => "M4Circle", "size" => 1.0), Dict("_type" => "M4Square", "size" => 3.0)]
+    # Elements of an abstract element type with the type tags of AIR
+    @test dict["shapes"] == [Dict("_type" => m4name("M4Circle"), "_value" => Dict("r" => 1.0)),
+                             Dict("_type" => m4name("M4Square"), "_value" => Dict("a" => 3.0))]
     loaded = roundtrip(plan)
     @test loaded.shapes isa Vector{AbstractM4Shape}
     @test sametyped(loaded.shapes[2], M4Square(3.0))
@@ -228,6 +229,158 @@ end
     err = caught(() -> savetext(RecoPlan(M4Custom; angle = M4Deg(1.0)), M4Named()))
     @test err isa ArgumentError
     @test occursin("angle", errtext(err))
+  end
+
+  @testset "Value type tags" begin
+    tagged(T, value) = Dict("_type" => T, "_value" => value)
+    circle(r) = tagged(m4name("M4Circle"), Dict("r" => r))
+    square(a) = tagged(m4name("M4Square"), Dict("a" => a))
+
+    @testset "Tags for Union, abstract, Any and free type parameters" begin
+      plan = RecoPlan(M4Tagged; union = "u", maybe = M4Circle(2.0), shape = M4Square(3.0), any = :s, real = 1.5f0)
+      d = savedict(plan)["plan"]
+      @test d["union"] == tagged("String", "u")
+      @test d["maybe"] == circle(2.0)
+      @test d["shape"] == square(3.0)
+      @test d["any"] == tagged("Symbol", "s")
+      @test d["real"] == tagged("Float32", 1.5)
+      loaded = roundtrip(plan)
+      for name in (:union, :maybe, :shape, :any, :real)
+        @test sametyped(getproperty(loaded, name), getproperty(plan, name))
+      end
+      @test roundtrip(RecoPlan(M4Tagged; union = 3)).union === 3
+      @test isnothing(roundtrip(RecoPlan(M4Tagged; maybe = nothing)).maybe)
+      # A free type parameter with a struct and with a symbol
+      for (window, saved) in ((M4Circle(0.5), circle(0.5)), (:hann, tagged("Symbol", "hann")))
+        plan = RecoPlan(M4Tagged; window = window)
+        @test savedict(plan)["plan"]["window"] == saved
+        loaded = roundtrip(plan)
+        @test sametyped(loaded.window, window)
+        @test build(loaded) isa M4Tagged{typeof(window)}
+      end
+    end
+
+    @testset "No tags for concrete declared types" begin
+      d = savedict(RecoPlan(M4Tagged; circle = M4Circle(2.0)))["plan"]
+      @test d["circle"] == Dict("r" => 2.0)
+      d = savedict(RecoPlan(M4Values; int = 1, sym = :x, color = m4blue, tup = (1, 2.0, "3"), vec = [1],
+        tuples = [(1, "a")], nothingval = nothing))["plan"]
+      @test d == Dict("_type" => m4name("M4Values"), "int" => 1, "sym" => "x", "color" => "m4blue",
+        "tup" => [1, 2.0, "3"], "vec" => [1], "tuples" => [[1, "a"]], "nothingval" => Dict())
+    end
+
+    @testset "Elements of vectors and tuples" begin
+      plan = RecoPlan(M4Tagged; shapes = AbstractM4Shape[M4Circle(1.0), M4Square(2.0)], reals = Real[1, 2.5f0],
+        pair = (M4Square(1.0), 2), any = Any[1, :a])
+      d = savedict(plan)["plan"]
+      @test d["shapes"] == [circle(1.0), square(2.0)]
+      @test d["reals"] == [tagged("Int64", 1), tagged("Float32", 2.5)]
+      @test d["pair"] == [square(1.0), tagged("Int64", 2)]
+      # A vector as a value of `Any`: the vector tagged, its elements by its element type
+      @test d["any"]["_value"] == [tagged("Int64", 1), tagged("Symbol", "a")]
+      loaded = roundtrip(plan)
+      for name in (:shapes, :reals, :pair, :any)
+        @test sametyped(getproperty(loaded, name), getproperty(plan, name))
+      end
+      vec = roundtrip(RecoPlan(M4Tagged; any = [1, 2])).any
+      @test vec isa Vector{Int64}
+      @test vec == [1, 2]
+    end
+
+    @testset "lift receives a concrete type" begin
+      empty!(M4_LIFTED)
+      frame = M4Frame(M4Circle(3.0), (2, 3), [0.5])
+      plan = RecoPlan(M4Tagged; window = M4Square(4.0), maybe = M4Circle(1.0), shape = M4Square(1.0),
+        any = M4Circle(2.0), shapes = AbstractM4Shape[M4Circle(1.0)], pair = (M4Circle(1.0), 1), frame = frame)
+      loaded = roundtrip(plan)
+      @test sametyped(build(loaded), build(plan))
+      @test issetequal(M4_LIFTED, [M4Circle, M4Square, M4Frame])
+      @test all(isconcretetype, M4_LIFTED)
+    end
+
+    @testset "Untagged values of non-concrete properties" begin
+      base = savedict(RecoPlan(M4Tagged; circle = M4Circle(1.0)))
+      cases = (("window", "hann"), ("union", 3), ("maybe", Dict{String, Any}()), ("shape", Dict("a" => 1.0)),
+               ("any", "abc"), ("real", 1.5))
+      for (name, raw) in cases
+        d = deepcopy(base)
+        d["plan"][name] = raw
+        err = caught(() -> loadtext(tomltext(d)))
+        @test err isa PlanError
+        @test pathis(err, name)
+      end
+      for (name, raw) in (("shapes", [Dict("a" => 1.0)]), ("pair", [Dict("a" => 1.0), 2]))
+        d = deepcopy(base)
+        d["plan"][name] = raw
+        err = caught(() -> loadtext(tomltext(d)))
+        @test err isa PlanError
+        @test pathis(err, name) || pathis(err, name * "[1]")
+      end
+    end
+
+    @testset "Tags outside the registered modules" begin
+      base = savedict(RecoPlan(M4Tagged; any = M4Circle(1.0), shape = M4Circle(1.0)))
+      M4_EVALUATED[] = false
+      for name in (othername("M4Other", "M4Foreign"), "Main.M4_EVALUATED", "Base.Filesystem.rm",
+                   "Main.M4_EVALUATED[] = true", "(Main.M4_EVALUATED[] = true; Int64)")
+        d = deepcopy(base)
+        d["plan"]["any"] = tagged(name, Dict("x" => 1))
+        err = caught(() -> loadtext(tomltext(d)))
+        @test err isa PlanError
+        @test pathis(err, "any") || pathis(err, "any._type")
+      end
+      @test !M4_EVALUATED[]
+      # A registered type that is not of the declared type
+      d = deepcopy(base)
+      d["plan"]["shape"] = tagged("Int64", 1)
+      err = caught(() -> loadtext(tomltext(d)))
+      @test err isa PlanError
+      @test pathis(err, "shape") || pathis(err, "shape._type")
+    end
+
+    @testset "Keys of AIR in lowered values" begin
+      err = caught(() -> savetext(RecoPlan(M4Tagged; circle = M4Circle(1.0)), M4Underscore(M4Mod())))
+      @test err isa ArgumentError
+      @test occursin("circle", errtext(err))
+      @test occursin("_", errtext(err))
+    end
+
+    @testset "Structs by their fields with StructUtils" begin
+      frame = M4Frame(M4Circle(3.0), (2, 3), [0.5, 0.25])
+      plan = RecoPlan(M4Tagged; frame = frame, any = frame, shape = M4Square(1.0))
+      text = savetext(plan)
+      d = TOML.parse(text)["plan"]
+      @test d["frame"] == Dict("circle" => Dict("r" => 3.0), "size" => [2, 3], "weights" => [0.5, 0.25])
+      @test d["any"] == tagged(m4name("M4Frame"), d["frame"])
+      loaded = loadtext(text)
+      @test sametyped(loaded.frame, frame)
+      @test sametyped(loaded.any, frame)
+      @test sametyped(loaded.shape, M4Square(1.0))
+      @test savetext(loaded) == text
+    end
+
+    @testset "testplans compares the types of the loaded values" begin
+      file = joinpath(M4_LOSSY_DIR, "lossy.toml")
+      lossytext(content) = """
+        modality = "M4Lossy"
+        format = 1
+        syntax = 1
+
+        [plan]
+        _type = "$(m4name("M4Tagged"))"
+
+        [plan.box]
+        content = $(repr(content))
+        """
+      # The content is read as a string after saving: the files are equal, the types not
+      write(file, lossytext(2))
+      err = caught(() -> AIR.testplans(M4Lossy()))
+      @test err isa ArgumentError
+      @test occursin("box", errtext(err))
+      write(file, lossytext("2"))
+      @test AIR.testplans(M4Lossy())
+      rm(file)
+    end
   end
 
   @testset "Values that cannot be saved" begin
@@ -386,8 +539,7 @@ end
     loaded = loadtext(text)
     @test savetext(loaded) == text
     reconstruct(build(loaded), 1.0)
-    info = only(filter(c -> c.name == :m4_operator, cacheinfo(loaded)))
-    @test info.maxsize == 3
+    @test cacheinfo(loaded, :m4_operator).maxsize == 3
     @test TOML.parse(savetext(roundtrip(loaded)))["caches"]["m4_operator"] == 3
   end
 

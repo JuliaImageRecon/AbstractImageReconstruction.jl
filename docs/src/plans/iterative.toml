@@ -15,6 +15,7 @@ _type = "OurRadonReco.IterativeRadonAlgorithm"
 
         [[plan.reco.reg]]
         _type = "RegularizedLeastSquares.L2Regularization{Float64}"
-        "λ" = 0.001
+        _value = { "λ" = 0.001 }
         [[plan.reco.reg]]
         _type = "RegularizedLeastSquares.PositiveRegularization"
+        _value = {}

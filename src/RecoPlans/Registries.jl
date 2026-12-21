@@ -115,8 +115,9 @@ end
 """
     testplans(m::AbstractModality)
 
-Load every plan of the registry of `m`, save it, load it again and compare the saved files. Return `true`, or throw an
-`ArgumentError` that names the plan and the problem. For the tests of packages: `@test testplans(Radon())`.
+Load every plan of the registry of `m`, save it, load it again and compare the saved files and the types of the
+values. Return `true`, or throw an `ArgumentError` that names the plan and the problem. For the tests of packages:
+`@test testplans(Radon())`.
 """
 function testplans(style::AbstractPlanStyle)
   for name in plannames(style)
@@ -127,15 +128,41 @@ function testplans(style::AbstractPlanStyle)
     catch err
       throw(fail("loading failed: " * sprint(showerror, err)))
     end
-    first, second = try
+    first, again, second = try
       text = sprint(io -> savePlan(io, plan, style))
       again = loadPlan(IOBuffer(text), style)
-      text, sprint(io -> savePlan(io, again, style))
+      text, again, sprint(io -> savePlan(io, again, style))
     catch err
       throw(fail("saving and loading again failed: " * sprint(showerror, err)))
     end
     isequal(TOML.parse(first), TOML.parse(second)) ||
       throw(fail("the plan saved after loading it again differs:\n$first\nand\n$second"))
+    for ((path, T), (_, S)) in zip(valuetypes(plan), valuetypes(again))
+      T == S || throw(fail("the types of property `$path` or of its fields or elements differ after saving and " *
+                           "loading again: $T and $S"))
+    end
   end
   return true
+end
+
+# Paths and types of the set values of the plans of the tree of `plan`
+function valuetypes(plan::RecoPlan)
+  types = Pair{String, Any}[]
+  foreachplan(plan) do p
+    for name in propertynames(p)
+      set = properties(p)[name].set
+      ismissing(set) || set isa RecoPlan || push!(types, pathto(p, name) => valuetype(set))
+    end
+  end
+  return types
+end
+
+# Type of `x` with the types of its elements and of the fields of immutable structs
+function valuetype(x)
+  T = typeof(x)
+  if x isa Union{AbstractArray, Tuple}
+    return x isa AbstractArray && isbitstype(eltype(x)) ? T : Any[T; map(valuetype, collect(x))]
+  end
+  (ismutable(x) || x isa Type || !isstructtype(T)) && return T
+  return Any[T; Any[isdefined(x, i) ? valuetype(getfield(x, i)) : nothing for i in 1:fieldcount(T)]]
 end

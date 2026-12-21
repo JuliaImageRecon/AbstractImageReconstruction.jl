@@ -68,11 +68,12 @@ end
 # The operator was computed once and found twice:
 cacheinfo(plan)
 
-# Sweeps with `PlanSweep` work the same way, since copies of a plan share its caches:
+# Sweeps with `PlanSweep` work the same way, since copies of a plan share its caches. With a name, `cacheinfo` returns
+# the entry of that cache:
 for sweepplan in @plan_sweep(plan.reco.iterations = [3, 4])
   reconstruct(build(sweepplan), sinograms)
 end
-first(filter(c -> c.name === :radonoperator, cacheinfo(plan))).hits
+cacheinfo(plan, :radonoperator).hits
 
 # ## Caching a step
 
@@ -180,7 +181,7 @@ lock(() -> (@cached :algorithm key = (size(sinograms),) length(sinograms)), file
 # `cachesize!` overrides the `maxsize` of a cache for a store, a plan or an algorithm; a size of zero turns the cache
 # off:
 cachesize!(plan, :radonoperator, 4)
-first(filter(c -> c.name === :radonoperator, cacheinfo(plan))).maxsize
+cacheinfo(plan, :radonoperator).maxsize
 
 # `empty!` drops the results of one cache and resets its counts; arrays it computes afterwards have new origins, so
 # caches that take them compute again. `emptycaches!` drops the results of all caches:

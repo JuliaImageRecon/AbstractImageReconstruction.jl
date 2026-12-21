@@ -533,6 +533,7 @@ cachestore(plan::RecoPlan) = getfield(root(plan), :caches)
     empty!(plan::RecoPlan, name::Symbol)
     emptycaches!(plan::RecoPlan)
     cacheinfo(plan::RecoPlan)
+    cacheinfo(plan::RecoPlan, name::Symbol)
 
 [`cachesize!`](@ref), [`empty!`](@ref Base.empty!(::Union{CacheStore, AbstractImageReconstructionAlgorithm}, ::Symbol)),
 [`emptycaches!`](@ref) and [`cacheinfo`](@ref) on the cache store of the root plan of `plan`, which [`build`](@ref)
@@ -542,6 +543,7 @@ cachesize!(plan::RecoPlan, name::Symbol, n::Integer) = cachesize!(cachestore(pla
 Base.empty!(plan::RecoPlan, name::Symbol) = (empty!(cachestore(plan), name); plan)
 emptycaches!(plan::RecoPlan) = (emptycaches!(cachestore(plan)); plan)
 cacheinfo(plan::RecoPlan) = cacheinfo(cachestore(plan))
+cacheinfo(plan::RecoPlan, name::Symbol) = cacheinfo(cachestore(plan), name)
 
 # Properties without value and without a default, if the defaults of the type are known
 function requiredmissing(plan::RecoPlan{T}) where {T}

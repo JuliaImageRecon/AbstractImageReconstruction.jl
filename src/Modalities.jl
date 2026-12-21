@@ -84,7 +84,7 @@ formatversion(::AbstractModality) = 1
 """
     migrate(m::AbstractModality, ::Val{n}, dict) where {n}
 
-Change the parsed TOML `dict` of a plan file of the modality `m` from format `n` to format `n + 1` and return it.
+Change the dictionary `dict` of a plan file of the modality `m` from format `n` to format `n + 1` and return it.
 [`loadPlan`](@ref) calls it for each format from the format of the file up to
 [`formatversion`](@ref AbstractImageReconstruction.formatversion), before any type is looked up. `dict` holds the
 whole file: the header, the `"caches"` and the `"plan"` table.

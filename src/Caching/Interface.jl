@@ -56,10 +56,12 @@ end
 """
     cacheinfo(store::CacheStore)
     cacheinfo(algo::AbstractImageReconstructionAlgorithm)
+    cacheinfo(store_or_algo, name::Symbol)
 
 Return a vector with one named tuple per cache of `store` or of the `:algorithm` store of `algo`, sorted by name, with
 the properties `name`, `scope` (of the `@cached` declaration), `hits`, `misses`, `entries` (number of results),
-`maxsize` and `bytes` (`Base.summarysize` of the results).
+`maxsize` and `bytes` (`Base.summarysize` of the results). With `name`, return the named tuple of the cache `name`, or
+`nothing` if the store has no such cache.
 """
 function cacheinfo(owner::CacheOwner)
   store = cachestore(owner)
@@ -70,4 +72,9 @@ function cacheinfo(owner::CacheOwner)
     (; name, scope, c.hits, c.misses, entries = c.currentsize, c.maxsize, bytes = Base.summarysize(results))
   end
   return sort!(info; by = c -> string(c.name))
+end
+function cacheinfo(owner::CacheOwner, name::Symbol)
+  info = cacheinfo(owner)
+  i = findfirst(c -> c.name === name, info)
+  return isnothing(i) ? nothing : info[i]
 end

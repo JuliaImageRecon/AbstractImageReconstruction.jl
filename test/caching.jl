@@ -1451,6 +1451,9 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     @test infos isa AbstractVector
     @test [e.name for e in infos] == [:alpha, :mid, :zeta]
     @test all(e -> e isa NamedTuple{(:name, :scope, :hits, :misses, :entries, :maxsize, :bytes)}, infos)
+    # One cache by its name
+    @test cacheinfo(plan, :mid) == infos[2]
+    @test isnothing(cacheinfo(plan, :nosuch))
     @test cacheinfo(build(plan)) isa AbstractVector
     reset_ticks!()
     plan, algo = planned()

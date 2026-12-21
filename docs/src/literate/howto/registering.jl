@@ -78,7 +78,9 @@ plannames(Radon())
 
 # `addmodule!` adds a module whose types plans may contain. A package calls both in its `__init__`, because the
 # registry is a constant of the package that owns the modality and changes to it are not precompiled with another
-# package:
+# package. The package that owns the modality adds its own plan folder in `__init__` as well if the package may move
+# after precompilation, for example into a system image or an app: the paths given to `PlanRegistry` become absolute
+# when the constant is created, at precompile time.
 # ```julia
 # function __init__()
 #   addplans!(Radon(), joinpath(@__DIR__, "..", "plans"))

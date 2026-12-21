@@ -37,11 +37,17 @@ loaded.reco.angles == reco.angles
 # StructUtils style. AbstractImageReconstruction defines these methods for booleans, integers, floats and strings,
 # symbols and enums, `nothing`, vectors and tuples, and types and functions with a name in the registered modules.
 # Parameters and algorithms are plans. Values of all other types are written by methods that the package of the
-# modality defines for its value types.
+# modality defines for its value types. `lower` returns plain data, a `Dict{String, Any}`, a vector, a string, a
+# boolean, an integer or a float, nested, and `lift` receives the same. Only `savePlan` and `loadPlan` write and parse
+# the file, so the methods do not depend on its format.
 
-# A value is read as the declared type of its property. The example package saves the regularization terms of the
-# iterative reconstruction, structs of RegularizedLeastSquares, with its own methods (see the iterative reconstruction
-# of the example). Since the element type of the vector is abstract, it writes the type of each term:
+# A value is read as the declared type of its property. If that type does not determine the concrete type of the
+# value, as for a `Union`, an abstract type, `Any` or a free type parameter, AbstractImageReconstruction saves the
+# type with the value, as a table of `_type` and `_value`, and calls `lift` with that type; elements of vectors and
+# tuples likewise with their declared element type. Keys that start with `_` belong to AbstractImageReconstruction:
+# `lower` and `lift` see the value only. The example package saves the regularization terms of the iterative
+# reconstruction, structs of RegularizedLeastSquares, with its own methods (see the iterative reconstruction of the
+# example). The vector `reg` has an abstract element type, so each term is saved with its type:
 plan = RecoPlan(IterativeRadonReconstructionParameters; solver = CGNR, iterations = 10,
   reg = [L2Regularization(0.001), PositiveRegularization()], shape)
 savePlan(stdout, plan, Radon())
@@ -49,7 +55,7 @@ savePlan(stdout, plan, Radon())
 # A value without a method, such as an operator, a closure or an array on a GPU, is an `ArgumentError` that names the
 # property. Here a closure is the value of a parameter of this page, whose module we add to the registry:
 @parameter struct ScaleParameters <: AbstractRadonParameters
-  scale::Any
+  scale::Function
 end
 addmodule!(Radon(), @__MODULE__)
 try
@@ -101,8 +107,10 @@ end
 end
 using .GeometryReco
 
-# Plans may contain its types once the module is added to the registry of the modality:
+# Plans may contain its types once the module is added to the registry of the modality. The type parameter `G` of the
+# geometry does not determine its type, so the type is saved with the value, and its module CTOperators is added too:
 addmodule!(Radon(), GeometryReco)
+addmodule!(Radon(), CTOperators)
 reco = RecoPlan(CustomGeomBackprojectionParameters; n = shape[1],
   geometry = parallel_beam(; angles = angles[1:4], nu = size(sinograms, 1), nv = shape[3], du = 1.0))
 try
@@ -121,10 +129,9 @@ function StructUtils.lower(::Radon, value::ParallelBeam)
 end
 savePlan(stdout, reco, Radon())
 
-# `lift` gets the declared type of the property and the table, and returns the value and a state, as StructUtils
-# expects. The field is declared with the abstract type `AbstractProjectionGeometry`, so the method is defined for it;
-# our files hold parallel beams only:
-function StructUtils.lift(::Radon, ::Type{<:AbstractProjectionGeometry}, source::AbstractDict)
+# `lift` gets the type saved with the value, here a `ParallelBeam` with its parameters, and the dictionary of `lower`,
+# and returns the value and a state, as StructUtils expects:
+function StructUtils.lift(::Radon, ::Type{<:ParallelBeam}, source::AbstractDict)
   geometry = parallel_beam(; angles = Float64.(source["angles"]), nu = source["nu"], nv = source["nv"],
     du = source["du"], dv = source["dv"])
   return geometry, source
@@ -139,8 +146,9 @@ loaded.geometry.direction ≈ reco.geometry.direction && loaded.geometry.u ≈ r
 
 # ## Checking files
 # Loading checks the file strictly. Errors are `PlanError`s with the path of the property: an unknown property, an
-# unknown type or a type outside of the registered modules, a value of the wrong type, a file of another modality, a
-# format newer than the package, and a missing header. For example, a misspelled property:
+# unknown type or a type outside of the registered modules, a value of the wrong type or without the type that its
+# property needs, a file of another modality, a format newer than the package, and a missing header. For example, a
+# misspelled property:
 text = """
 modality = "Radon"
 format = 1
@@ -187,10 +195,11 @@ end
 using .SinogramFiles
 addmodule!(Radon(), SinogramFiles)
 
-# The modality saves the file with its path and id:
-StructUtils.lower(::Radon, file::SinogramFile) = Dict("path" => file.path, "id" => file.id)
-StructUtils.lift(::Radon, ::Type{SinogramFile}, source::AbstractDict) =
-  (SinogramFile(source["path"], source["id"]), source)
+# The modality saves the file with its path and id. Its fields describe it, so StructUtils converts it to a dictionary
+# of its fields and back, also for fields that are structs themselves:
+StructUtils.lower(::Radon, file::SinogramFile) = StructUtils.make(Dict{String, Any}, file)
+StructUtils.lift(::Radon, ::Type{T}, source::AbstractDict) where {T <: SinogramFile} =
+  StructUtils.make(Radon(), T, source)
 plan = RecoPlan(SinogramFileParameters; file = SinogramFile("/data/scan_1.h5", "c0ffee"))
 savePlan(stdout, plan, Radon())
 

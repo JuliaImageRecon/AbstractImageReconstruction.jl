@@ -18,13 +18,25 @@ struct M4Spec
   weights::Vector{Float64}
 end
 
-# Values of an abstract type, saved by the modality with a `_type` entry
+# Values of an abstract type, saved by the modality by their fields
 abstract type AbstractM4Shape end
 struct M4Circle <: AbstractM4Shape
   r::Float64
 end
 struct M4Square <: AbstractM4Shape
   a::Float64
+end
+
+# Saved by its fields, with fields of concrete struct, tuple and vector types
+struct M4Frame
+  circle::M4Circle
+  size::Tuple{Int64, Int64}
+  weights::Vector{Float64}
+end
+
+# Saved by a modality whose `lower` changes the type of `content`
+struct M4Box
+  content::Any
 end
 
 # A struct without `lower`/`lift` methods: cannot be saved
@@ -122,6 +134,22 @@ end
   shapes::Vector{AbstractM4Shape} = AbstractM4Shape[]
 end
 
+# Properties whose declared type does not determine the type of their value, and one that does
+@parameter struct M4Tagged{W} <: AbstractM4Params
+  window::W = :hann
+  union::Union{Int64, String} = 0
+  maybe::Union{Nothing, M4Circle} = nothing
+  shape::AbstractM4Shape = M4Circle(1.0)
+  any::Any = nothing
+  real::Real = 0
+  shapes::Vector{AbstractM4Shape} = AbstractM4Shape[]
+  reals::Vector{Real} = Real[]
+  pair::Tuple{AbstractM4Shape, Real} = (M4Circle(1.0), 0)
+  circle::M4Circle = M4Circle(1.0)
+  frame::M4Frame = M4Frame(M4Circle(1.0), (1, 1), Float64[])
+  box::M4Box = M4Box(nothing)
+end
+
 @reconstruction struct M4Algo{S <: AbstractM4Solver} <: AbstractM4Algo
   pre::M4Pre
   solver::S
@@ -163,7 +191,8 @@ end
 
 using .M4Types
 using .M4Types: AbstractM4Algo, AbstractM4Params, AbstractM4Solver, AbstractM4Shape, M4Circle, M4Square, M4Plain,
-  M4Pre, M4SolverA, M4SolverB, M4Steps, M4Values, M4Custom, M4Algo, M4ParamAlgo, M4Two, M4Spec, M4Deg, M4File, M4Color, m4red, m4green, m4blue, m4_count, m4_sum, m4_square, M4_OPCALLS
+  M4Pre, M4SolverA, M4SolverB, M4Steps, M4Values, M4Custom, M4Tagged, M4Frame, M4Box, M4Algo, M4ParamAlgo, M4Two,
+  M4Spec, M4Deg, M4File, M4Color, m4red, m4green, m4blue, m4_count, m4_sum, m4_square, M4_OPCALLS
 
 # The modality of the M4Types algorithms, with a registry over a temporary folder
 struct M4Mod <: AbstractModality end
@@ -172,8 +201,7 @@ const M4_REGISTRY = AIR.PlanRegistry(paths = [M4_DIR], modules = [M4Types])
 AIR.registry(::M4Mod) = M4_REGISTRY
 AIR.modality(::Type{<:M4Types.AbstractM4Algo}) = M4Mod()
 
-# Values of M4Types that the modality saves itself: a string, tables of fields, complex numbers as pairs, and an
-# abstract type with a `_type` entry
+# Values of M4Types that the modality saves itself: a string, tables of fields and complex numbers as pairs
 StructUtils.lower(::M4Mod, x::M4Deg) = "$(x.value) deg"
 StructUtils.lift(::M4Mod, ::Type{M4Deg}, source::AbstractString) = (M4Deg(parse(Float64, first(split(source)))), source)
 StructUtils.lower(::M4Mod, x::M4File) = Dict("path" => x.path, "id" => x.id)
@@ -183,11 +211,13 @@ StructUtils.lift(::M4Mod, ::Type{M4Spec}, source::AbstractDict) =
   (M4Spec(source["n"], source["name"], Float64.(source["weights"])), source)
 StructUtils.lower(::M4Mod, x::Complex) = [Float64(real(x)), Float64(imag(x))]
 StructUtils.lift(::M4Mod, ::Type{T}, source::AbstractVector) where {T <: Complex} = (T(source[1], source[2]), source)
-const M4_SHAPES = Dict("M4Circle" => M4Circle, "M4Square" => M4Square)
-StructUtils.lower(::M4Mod, x::AbstractM4Shape) =
-  Dict("_type" => string(nameof(typeof(x))), "size" => getfield(x, 1))
-function StructUtils.lift(::M4Mod, ::Type{<:AbstractM4Shape}, source::AbstractDict)
-  return (M4_SHAPES[source["_type"]](source["size"]), source)
+# Structs by their fields with StructUtils; the lifted types are recorded
+const M4_LIFTED = Type[]
+StructUtils.lower(::M4Mod, x::Union{AbstractM4Shape, M4Frame}) = StructUtils.make(Dict{String, Any}, x)
+function StructUtils.lift(::M4Mod, ::Type{T}, source::AbstractDict) where {T <: Union{AbstractM4Shape, M4Frame}}
+  any(k -> startswith(k, "_"), keys(source)) && error("the modality received the keys $(collect(keys(source)))")
+  push!(M4_LIFTED, T)
+  return StructUtils.make(M4Mod(), T, source)
 end
 
 # A modality with three format versions for the migration tests
@@ -196,6 +226,14 @@ const M4_MIG_REGISTRY = AIR.PlanRegistry(paths = String[], modules = [M4Types])
 AIR.registry(::M4MigMod) = M4_MIG_REGISTRY
 AIR.formatversion(::M4MigMod) = 3
 const M4_MIGRATIONS = Int[]
+
+# A modality whose `lower` of `M4Box` writes its content as a string, for testplans
+struct M4Lossy <: AbstractModality end
+const M4_LOSSY_DIR = mktempdir()
+const M4_LOSSY_REGISTRY = AIR.PlanRegistry(paths = [M4_LOSSY_DIR], modules = [M4Types])
+AIR.registry(::M4Lossy) = M4_LOSSY_REGISTRY
+StructUtils.lower(::M4Lossy, x::M4Box) = Dict("content" => string(x.content))
+StructUtils.lift(::M4Lossy, ::Type{M4Box}, source::AbstractDict) = (M4Box(source["content"]), source)
 
 # A modality with its own name in files
 struct M4Named <: AbstractModality end
@@ -224,6 +262,13 @@ struct M4Writer <: AbstractPlanStyle
 end
 AIR.modality(style::M4Writer) = style.modality
 StructUtils.lower(::M4Writer, x::M4File) = Dict("path" => "", "id" => x.id)
+
+# A caller's style whose `lower` writes a key of AbstractImageReconstruction
+struct M4Underscore <: AbstractPlanStyle
+  modality::M4Mod
+end
+AIR.modality(style::M4Underscore) = style.modality
+StructUtils.lower(::M4Underscore, x::M4Circle) = Dict("_type" => "circle", "r" => x.r)
 
 # Set by code that a plan file must not be able to run
 const M4_EVALUATED = Ref(false)

@@ -114,7 +114,7 @@ m4opcalls(f) = (before = M4_OPCALLS[]; f(); M4_OPCALLS[] - before)
     steps = toPlan(M4ParamAlgo(params = M4Steps(steps = AbstractM4Params[M4Pre()])))
     params = AIR.options(steps, "params")
     @test issetequal(params, [M4Pre, M4SolverA, M4SolverB, M4Types.Inner.M4SolverD, M4Extra.M4SolverC, M4Steps,
-      M4Values, M4Custom])
+      M4Values, M4Custom, M4Tagged])
     two = toPlan(M4Two(first = m4_algo(), second = m4_algo()))
     @test M4Algo in AIR.options(two, "first")
     @test !(M4Pre in AIR.options(two, "first"))

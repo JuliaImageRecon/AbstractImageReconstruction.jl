@@ -248,16 +248,28 @@ end
 """
     StructUtils.lower(style::AbstractPlanStyle, x)
 
-Lower the value `x` of a property for a plan file with `style`: return a TOML value (a string, an integer, a float, a
-boolean, a vector or a dictionary with string keys) whose entries may be values that are lowered again. A package
+Lower the value `x` of a property for a plan file with `style` to plain data: a `Dict{String, Any}`, a vector, a
+string, a boolean, an integer or a float, whose entries are plain data or values that are lowered again. A package
 defines methods for the value types of its modality, `StructUtils.lower(::MyModality, x::MyType)`, together with
-`StructUtils.lift`. Methods that a caller's style does
-not define fall back to its modality, and those of a modality to the defaults of AbstractImageReconstruction:
+[`StructUtils.lift`](@ref StructUtils.lift(::AbstractPlanStyle, ::Type{T}, ::Any) where {T}). Keys that start with
+`_` belong to AbstractImageReconstruction; `lower` does not return them. Methods that a caller's style does not define
+fall back to its modality, and those of a modality to the defaults of AbstractImageReconstruction:
 
-- booleans, integers, floats and strings as TOML values (integers as `Int64`, floats as `Float64`);
-- symbols and enums by their name, `nothing` as an empty table;
+- booleans, integers, floats and strings as they are (integers as `Int64`, floats as `Float64`);
+- symbols and enums by their name, `nothing` as an empty dictionary;
 - `Vector`s and `Tuple`s element by element;
 - types and named functions by their name in the registered modules of the modality, see [`PlanRegistry`](@ref).
+
+If the declared type of the property does not determine the concrete type of the value (a `Union`, an abstract type,
+`Any` or a free type parameter), [`savePlan`](@ref) writes the type with the value, as
+`{ _type = "<name>", _value = <lowered value> }`; the elements of vectors and tuples likewise with the declared element
+type. Types and functions are written by their name without a type. In a property declared as a `Vector` or `Tuple`
+type, vectors and tuples are written by their elements without a type of their own; in a property of another type,
+such as `AbstractVector` or `Any`, they are written with their type.
+
+`StructUtils.make` lifts the fields of a struct by their declared types, and AbstractImageReconstruction writes types
+only for properties and for elements of vectors and tuples. A struct saved with `StructUtils.make` whose field has an
+abstract type therefore needs a `lift` method of the modality for the type of that field.
 
 [`savePlan`](@ref) throws an `ArgumentError` that names the property for a value without a method.
 """
@@ -276,14 +288,15 @@ StructUtils.lower(m::AbstractModality, f::Function) = (ctx = plancontext(m); fun
 """
     StructUtils.lift(style::AbstractPlanStyle, ::Type{T}, source)
 
-Lift a value of the declared type `T` of a property from the parsed TOML `source` of a plan file with `style`, and
-return the value and a state, as `StructUtils.lift` does: `(value, source)`. The value must be of type `T`. Methods
-that a caller's style does not define fall back to its modality, and those of a modality to the defaults of
-AbstractImageReconstruction, the counterparts of those of
-[`StructUtils.lower`](@ref StructUtils.lower(::AbstractPlanStyle, ::Any)): an empty table is `nothing`, vectors and
-tuples are lifted element by element with the element types of `T`, and strings are types or functions for such
-declared types. Other values are converted with `StructUtils.lift(T, source)`, which covers TOML values, symbols and
-enums.
+Lift a value of type `T` from the plain data `source` that
+[`StructUtils.lower`](@ref StructUtils.lower(::AbstractPlanStyle, ::Any)) returned, with `style`, and return the value
+and a state, as `StructUtils.lift` does: `(value, source)`. `T` is the declared type of the property, or the type saved
+with the value if the declared type does not determine it, so `T` is concrete, except for vectors, tuples, types and
+functions. The value must be of type `T`. Methods that a caller's style does not define fall back to its modality,
+and those of a modality to the defaults of AbstractImageReconstruction, the counterparts of those of `lower`: an empty
+dictionary is `nothing`, vectors and tuples are lifted element by element with the element types of `T`, and strings
+are types or functions for such declared types. Other values are converted with `StructUtils.lift(T, source)`, which
+covers numbers, strings, symbols and enums.
 """
 StructUtils.lift(style::AbstractPlanStyle, ::Type{T}, source) where {T} = StructUtils.lift(modality(style), T, source)
 StructUtils.lift(::AbstractModality, ::Type{T}, source) where {T} = (StructUtils.lift(T, source), source)
@@ -293,23 +306,21 @@ StructUtils.lift(style::AbstractPlanStyle, ::Type{A}, source) where {T, A <: Abs
 StructUtils.lift(::AbstractModality, ::Type{A}, source) where {T, A <: AbstractArray{T, 0}} =
   (StructUtils.lift(A, source), source)
 
-function StructUtils.lift(m::AbstractModality, ::Type{T}, source::AbstractDict) where {T >: Nothing}
-  isempty(source) && return nothing, source
-  S = Base.nonnothingtype(T)
-  return S === T ? (StructUtils.lift(T, source), source) : StructUtils.lift(plancontext(m).style, S, source)
-end
+StructUtils.lift(::AbstractModality, ::Type{Nothing}, source::AbstractDict) = (nothing, source)
 function StructUtils.lift(m::AbstractModality, ::Type{T}, source::AbstractVector) where {T <: AbstractVector}
+  ctx = plancontext(m)
   E = something(elementbound(T), Any)
-  return E[liftelement(m, E, r) for r in source], source
+  return E[liftvalue(at(ctx, joinpathindex(ctx.path, i)), E, r) for (i, r) in enumerate(source)], source
 end
-StructUtils.lift(m::AbstractModality, ::Type{T}, source::AbstractVector) where {T <: Tuple} =
-  (Tuple(liftelement(m, tupleelementbound(T, i), r) for (i, r) in enumerate(source)), source)
+function StructUtils.lift(m::AbstractModality, ::Type{T}, source::AbstractVector) where {T <: Tuple}
+  ctx = plancontext(m)
+  return Tuple(liftvalue(at(ctx, joinpathindex(ctx.path, i)), tupleelementbound(T, i), r)
+               for (i, r) in enumerate(source)), source
+end
 StructUtils.lift(m::AbstractModality, ::Type{T}, source::AbstractString) where {T <: Type} =
   (ctx = plancontext(m); (parsetype(ctx, source, ctx.path), source))
 StructUtils.lift(m::AbstractModality, ::Type{T}, source::AbstractString) where {T <: Function} =
   (ctx = plancontext(m); (parsefunction(ctx, source, ctx.path), source))
-
-liftelement(m::AbstractModality, E, raw) = first(StructUtils.lift(plancontext(m).style, E, raw))
 
 # Declared type of entry `i` of the tuple type `D`
 function tupleelementbound(D, i::Int)
@@ -326,34 +337,61 @@ function tupleelementbound(D, i::Int)
   return p isa TypeVar ? p.ub : p
 end
 
-const TOML_NATIVE = Union{Bool, Int64, Float64, String}
+# Whether a value of the declared type `D` is saved with its type. Types and functions are saved by name, vectors and
+# tuples by their elements.
+savedwithtype(D) = !(isconcretetype(D) || D <: Type || D <: Function || D <: Vector || D <: Tuple)
 
-# TOML value of `x` for the property at `ctx.path`
-function lowervalue(ctx::PlanContext, x)
+const PLAIN_TYPES = Union{Bool, Int64, Float64, String}
+
+# Plain data of `x`, of declared type `D`, for the property at `ctx.path`
+function lowervalue(ctx::PlanContext, D, x)
   ismissing(x) && throw(cannotsave(ctx.path, "`missing` cannot be saved as part of a value"))
+  if savedwithtype(D)
+    T = typeof(x)
+    return TomlTable("_type" => typestring(ctx, T, ctx.path), "_value" => lowervalue(ctx, T, x))
+  end
   raw = try
     with(() -> StructUtils.lower(ctx.style, x), PLANCONTEXT => ctx)
   catch err
     err isa ArgumentError && rethrow()
     throw(cannotsave(ctx.path, sprint(showerror, err)))
   end
-  if raw === x && !(x isa TOML_NATIVE)
+  if raw === x && !(x isa PLAIN_TYPES)
     T = nameof(typeof(x))
     throw(cannotsave(ctx.path, "a value of type $(typeof(x)) cannot be saved; define " *
                                "`StructUtils.lower(::$(typeof(ctx.modality)), x::$T)` and " *
                                "`StructUtils.lift(::$(typeof(ctx.modality)), ::Type{<:$T}, source)`"))
   end
-  return tomlvalue(ctx, raw)
+  if raw isa AbstractDict && any(k -> startswith(string(k), "_"), keys(raw))
+    throw(cannotsave(ctx.path, "`StructUtils.lower` returned keys that start with `_`; these belong to " *
+                               "AbstractImageReconstruction, which saves the types of values itself"))
+  end
+  # The elements of a vector or tuple that `lower` returned as they are, with their declared types
+  if x isa Union{Vector, Tuple} && raw isa Vector && length(raw) == length(x) && all(splat(===), zip(raw, x))
+    E(i) = x isa Tuple ? tupleelementbound(D, i) : something(elementbound(D), Any)
+    return Any[lowervalue(at(ctx, joinpathindex(ctx.path, i)), E(i), v) for (i, v) in enumerate(raw)]
+  end
+  return plainvalue(ctx, raw)
 end
 
-# A lowered value as TOML: entries of tables and arrays that are no TOML values are lowered again
-tomlvalue(ctx::PlanContext, raw::TOML_NATIVE) = raw
-tomlvalue(ctx::PlanContext, raw::AbstractDict) = TomlTable(string(k) => tomlvalue(ctx, v) for (k, v) in raw)
-tomlvalue(ctx::PlanContext, raw::Vector) = Any[tomlvalue(ctx, v) for v in raw]
-tomlvalue(ctx::PlanContext, raw) = lowervalue(ctx, raw)
+# Plain data of a lowered value: entries of dictionaries and vectors that are no plain data are lowered again
+plainvalue(ctx::PlanContext, raw::PLAIN_TYPES) = raw
+plainvalue(ctx::PlanContext, raw::AbstractDict) = TomlTable(string(k) => plainvalue(ctx, v) for (k, v) in raw)
+plainvalue(ctx::PlanContext, raw::Vector) = Any[plainvalue(ctx, v) for v in raw]
+plainvalue(ctx::PlanContext, raw) = lowervalue(ctx, typeof(raw), raw)
 
 # Value of declared type `D` read from `raw` for the property at `ctx.path`
 function liftvalue(ctx::PlanContext, D, raw)
+  if raw isa AbstractDict && haskey(raw, "_type")
+    (haskey(raw, "_value") && length(raw) == 2 && raw["_type"] isa String) ||
+      throw(PlanError(ctx.path, "a value with its type is a table of `_type`, a type name, and `_value`"))
+    T = parsetype(ctx, raw["_type"], ctx.path)
+    (T isa Type && T <: D) || throw(PlanError(ctx.path, "the type `$(raw["_type"])` is not a subtype of $D"))
+    return liftvalue(ctx, T, raw["_value"])
+  end
+  savedwithtype(D) &&
+    throw(PlanError(ctx.path, "the value has no type, and its declared type $D does not determine it; write " *
+                              "`{ _type = \"<type>\", _value = <value> }`"))
   result = try
     with(() -> StructUtils.lift(ctx.style, D, raw), PLANCONTEXT => ctx)
   catch err
@@ -377,13 +415,15 @@ function lowerplan(ctx::PlanContext, plan::RecoPlan{T}) where {T}
     prop = properties(plan)[name]
     path = joinpathname(ctx.path, name)
     set = prop.set
+    D = type(plan, name)
     if set isa RecoPlan
       table[string(name)] = lowerplan(at(ctx, path), set)
     elseif containsplans(set)
+      E = something(elementbound(D), Any)
       table[string(name)] = Any[v isa RecoPlan ? lowerplan(at(ctx, joinpathindex(path, i)), v) :
-                                lowervalue(at(ctx, path), v) for (i, v) in enumerate(set)]
+                                lowervalue(at(ctx, joinpathindex(path, i)), E, v) for (i, v) in enumerate(set)]
     elseif !ismissing(set)
-      table[string(name)] = lowervalue(at(ctx, path), set)
+      table[string(name)] = lowervalue(at(ctx, path), D, set)
     end
     if !isnothing(prop.link)
       links[string(name)] = TomlTable("fn" => functionstring(ctx, prop.link.fn, path),
@@ -472,8 +512,10 @@ function readproperty(ctx::PlanContext, plan::RecoPlan, name::Symbol, raw)
   isplantable(ctx, D, raw) && return makeplan(ctx, raw)
   E = something(elementbound(D), Any)
   if raw isa AbstractVector && any(r -> isplantable(ctx, E, r), raw)
-    return [isplantable(ctx, E, r) ? makeplan(at(ctx, joinpathindex(ctx.path, i)), r) : liftvalue(ctx, E, r)
-            for (i, r) in enumerate(raw)]
+    return map(enumerate(raw)) do (i, r)
+      element = at(ctx, joinpathindex(ctx.path, i))
+      isplantable(element, E, r) ? makeplan(element, r) : liftvalue(element, E, r)
+    end
   end
   return liftvalue(ctx, D, raw)
 end
@@ -676,7 +718,7 @@ end
 """
     renametype!(dict, old => new)
 
-Rename the type, function or module `old` to `new` in the parsed TOML `dict` of a plan file, for use in
+Rename the type, function or module `old` to `new` in the dictionary `dict` of a plan file, for use in
 [`migrate`](@ref AbstractImageReconstruction.migrate). Names are written as in files, such as
 `"OurRadonReco.OldParameters"`. The name is changed wherever it occurs as a whole name in a string of the file: in
 `_type` entries, also as a parameter of another type (`"Vector{OurRadonReco.OldParameters}"`), in the functions of
@@ -701,7 +743,7 @@ end
     renameproperty!(dict, type, old => new)
 
 Rename the property `old` of the plans of type `type` (a name as in files, such as `"OurRadonReco.RadonParameters"`)
-to `new` in the parsed TOML `dict` of a plan file, for use in [`migrate`](@ref AbstractImageReconstruction.migrate).
+to `new` in the dictionary `dict` of a plan file, for use in [`migrate`](@ref AbstractImageReconstruction.migrate).
 The value and the link of the property are renamed; sources of links that name the property are not changed. Return
 `dict`.
 """
