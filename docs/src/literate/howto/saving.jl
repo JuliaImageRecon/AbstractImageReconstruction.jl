@@ -15,11 +15,12 @@ reco = RadonFilteredBackprojectionParameters(; angles = angles[1:4], shape, wind
 plan = toPlan(DirectRadonAlgorithm(; pre, reco))
 savePlan(stdout, plan, Radon())
 
-# The header gives the modality and the syntax version of AbstractImageReconstruction. For a modality defined in a
-# package, it also gives the version of that package (`version = "1.2.0"`); the example package of these pages is a
-# module without a package, so its files have none. Each plan is a table with its type under `_type`, written with
-# the module path from a module of the registry of the modality. Properties that are missing are not written, so a
-# plan cleared with `clear!` is a template:
+# The header gives the modality and the syntax version of AbstractImageReconstruction. It also gives the version of the
+# modality (`version = "1.2.0"`), by default that of its package. A package defines
+# `AbstractImageReconstruction.planversion(::Radon) = v"0.2"` to count only the changes of its parameters. The example
+# package of these pages is a module without a package, so its files have none. Each plan is a table with its type under
+# `_type`, written with the module path from a module of the registry of the modality. Properties that are missing are
+# not written, so a plan cleared with `clear!` is a template:
 clear!(plan)
 savePlan(stdout, plan, Radon())
 
@@ -232,11 +233,11 @@ loadPlan(io, server).file
 seekstart(io)
 loadPlan(io, Radon()).file
 
-# ## Loading plans of older package versions
-# Versions of a package rename or remove types and properties. The version in the header never stops loading: a plan
-# of any version, older or newer than the installed one, is loaded as it is, which works for most plans, since they
+# ## Loading plans of older versions
+# Later versions of a package rename or remove types and properties. The version in the header never stops loading: a
+# plan of any version, older or newer than the installed one, is loaded as it is, which works for most plans, since they
 # set few properties. Only for a type or property that does not exist does loading call two hooks of the modality,
-# which get the version of the package from the header of the file (`nothing` if it has none) and the data as plain
+# which get the version of the modality from the header of the file (`nothing` if it has none) and the data as plain
 # data, without the keys of AbstractImageReconstruction. Nested plans and values saved with their type are
 # `SavedPlan`s and `SavedValue`s, with their type names as written in the file; a hook may move, copy or build them,
 # and they keep their types wherever it puts them:

@@ -11,7 +11,7 @@ const FILE_KEYS = ("modality", "version", "syntax", "caches", "plan")
 const TomlTable = Dict{String, Any}
 
 # State of saving or loading: the style, its modality, the registered modules, the path of the property, the links
-# found while loading, the package version of the file and what the recovery hooks changed
+# found while loading, the modality version of the file and what the recovery hooks changed
 struct PlanContext
   style::AbstractPlanStyle
   modality::AbstractModality
@@ -665,7 +665,7 @@ function setlink!(ctx::PlanContext, target::RecoPlan, name::Symbol, link, path::
 end
 
 ########################################################################################################################
-# Recovery of plans of older package versions
+# Recovery of plans of older versions of the modality
 ########################################################################################################################
 
 reportpath(path::AbstractString) = isempty(path) ? "the plan" : "`$path`"
@@ -785,7 +785,7 @@ function plantable(plan::RecoPlan, style::AbstractPlanStyle)
   ctx = PlanContext(style)
   m = ctx.modality
   table = TomlTable("modality" => modalityname(m), "syntax" => SYNTAX)
-  version = modalityversion(m)
+  version = planversion(m)
   isnothing(version) || (table["version"] = string(version))
   store = cachestore(plan)
   sizes = lock(() -> copy(store.sizes), store.lock)
@@ -803,7 +803,7 @@ from `plan` up to its root, see [`modality`](@ref AbstractImageReconstruction.mo
 ```toml
 modality = "Radon"
 syntax = 1          # of AbstractImageReconstruction
-version = "1.2.0"   # of the package of the modality
+version = "1.2.0"   # of the modality
 
 [plan]
 _type = "OurRadonReco.DirectRadonAlgorithm"
@@ -817,8 +817,8 @@ _type = "OurRadonReco.DirectRadonAlgorithm"
         sources = ["frames"]
 ```
 
-- The header names the modality, the syntax of the file and the version of the package that defines the modality
-  type, if it has one (`pkgversion` of its module); see [`recovertype`](@ref AbstractImageReconstruction.recovertype).
+- The header names the modality, the syntax of the file and the version of the modality, if it has one; see
+  [`planversion`](@ref AbstractImageReconstruction.planversion).
 - Plans are tables with their type under `_type`: the module path from a registered module and the name, see
   [`PlanRegistry`](@ref). Missing properties are not written.
 - A derived property is saved as its link, a set property with a link as its value and its link. A link has the name
@@ -850,24 +850,20 @@ looked up in the modules of the registry of the modality and their submodules, e
 modules only, since links are computed while loading. Values are read as the declared type of their property with
 `StructUtils.lift` and the style.
 
-The header is checked first. The version of the package of the modality in the header never stops loading: a plan
-of any version, older or newer than the installed one, is loaded as it is, and only types and properties that do not
-exist are passed, with the version, to [`recovertype`](@ref AbstractImageReconstruction.recovertype) and
-[`recoverproperty`](@ref AbstractImageReconstruction.recoverproperty) of the modality; one warning lists what they
-changed, and there is no warning otherwise. Errors are
-[`PlanError`](@ref)s with the path of the property: an unknown property, an unknown type or a type outside of
-the registered modules that no hook recovers, a value of the wrong type, a file of another modality, a syntax newer
-than that of AbstractImageReconstruction, a missing header.
+The header is checked first. The version of the modality in the header never stops loading: a plan of any version, older
+or newer than the installed one, is loaded as it is, and only types and properties that do not exist are passed, with
+the version, to [`recovertype`](@ref AbstractImageReconstruction.recovertype) and
+[`recoverproperty`](@ref AbstractImageReconstruction.recoverproperty) of the modality; one warning lists what they changed, and there is no
+warning otherwise. Errors are [`PlanError`](@ref)s with the path of the property: an unknown property, an unknown type
+or a type outside of the registered modules that no hook recovers, a value of the wrong type, a file of another
+modality, a syntax newer than that of AbstractImageReconstruction, a missing header.
 """
 function loadPlan(file::AbstractString, style::AbstractPlanStyle)
   return open(io -> loadPlan(io, style), file)
 end
 loadPlan(io::IO, style::AbstractPlanStyle) = loadplan(TOML.parse(io), style)
 
-# Version of the package of the modality written to the file, `nothing` for a module outside of a package
-modalityversion(m::AbstractModality) = pkgversion(parentmodule(typeof(m)))
-
-# Check the header of a file for the modality `m` and return the version of the package of the file
+# Check the header of a file for the modality `m` and return the version of the modality in the file
 function checkheader(dict::AbstractDict, m::AbstractModality)
   name = modalityname(m)
   if !haskey(dict, "modality") && !haskey(dict, "syntax")
@@ -885,7 +881,7 @@ function checkheader(dict::AbstractDict, m::AbstractModality)
                                           "of AbstractImageReconstruction; update AbstractImageReconstruction"))
   haskey(dict, "version") || return nothing
   version = dict["version"] isa String ? tryparse(VersionNumber, dict["version"]) : nothing
-  isnothing(version) && throw(PlanError("", "invalid version `$(dict["version"])` of the package of $name"))
+  isnothing(version) && throw(PlanError("", "invalid version `$(dict["version"])` of the modality $name"))
   return version
 end
 
@@ -910,7 +906,7 @@ function loadplan(dict::AbstractDict, style::AbstractPlanStyle)
     end
   end
   if !isempty(ctx.recovered)
-    @warn "Recovered a plan of version $(something(version, "unknown")) of the package of " *
+    @warn "Recovered a plan of version $(something(version, "unknown")) of the modality " *
           "$(modalityname(ctx.modality)):\n" * join(map(r -> "  " * r, ctx.recovered), "\n")
   end
   return plan

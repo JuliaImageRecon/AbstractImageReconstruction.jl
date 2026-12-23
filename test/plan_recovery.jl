@@ -103,6 +103,12 @@ StructUtils.lower(::RecMod2, x::RecV2.RecPkg.RecUnit) = StructUtils.make(Dict{St
 StructUtils.lift(::RecMod2, ::Type{T}, source::AbstractDict) where {T <: RecV2.RecPkg.RecUnit} =
   StructUtils.make(RecMod2(), T, source)
 
+# A version of its own, defined for the supertype
+abstract type AbstractRecVersioned <: AbstractModality end
+struct RecVersioned <: AbstractRecVersioned end
+AIR.registry(::RecVersioned) = REC_REGISTRY2
+AIR.planversion(::AbstractRecVersioned) = v"0.2"
+
 # Version 2 without hooks
 struct RecStrict <: AbstractModality end
 AIR.registry(::RecStrict) = REC_REGISTRY2
@@ -176,6 +182,8 @@ end
     # The test modules have no package version
     @test !haskey(d, "version")
     @test !haskey(d, "format")
+    # A modality with a version of its own
+    @test savedict(RecoPlan(RecV2.RecPkg.RecPre), RecVersioned())["version"] == "0.2.0"
     # A file with a newer syntax
     d["syntax"] = 99
     err = caught(() -> loadtext(tomltext(d), RecMod1()))

@@ -1,5 +1,5 @@
 export AbstractPlanStyle, AbstractModality, PlanRegistry, addplans!, addmodule!, plannames
-@compat public modality, registry, modalityname, recovertype, recoverproperty
+@compat public modality, registry, modalityname, planversion, recovertype, recoverproperty
 
 """
     AbstractPlanStyle <: StructUtils.StructStyle
@@ -74,17 +74,35 @@ A plan file of another name is not loaded with `m`.
 modalityname(m::AbstractModality) = string(nameof(typeof(m)))
 
 """
+    planversion(m::AbstractModality)
+
+Return the version of the parameters of the modality, a `VersionNumber` written to plan files, or `nothing` to write
+none. By default, it is the version of the package that defines the type of `m`. A package defines its own to count
+only the changes of its parameters:
+
+```julia
+AbstractImageReconstruction.planversion(::Radon) = v"0.2"
+```
+
+Defined for an abstract modality, the version also holds for the modalities of other packages below it, as do the
+hooks [`recovertype`](@ref AbstractImageReconstruction.recovertype) and
+[`recoverproperty`](@ref AbstractImageReconstruction.recoverproperty), which compare with it.
+"""
+planversion(m::AbstractModality) = pkgversion(parentmodule(typeof(m)))
+
+"""
     recovertype(m::AbstractModality, name::String, properties, version)
 
 Recover a plan or a value of the type `name` that does not resolve in the registered modules of `m`, such as a type
-that a later version of the package of the modality removed. `name` is the type name as written in the file, with its
+that a later version of the modality removed. `name` is the type name as written in the file, with its
 module path, such as `"OurRadonReco.RadonFramesParameters"`. [`loadPlan`](@ref) calls it for the type of a plan and
 for the type saved with a value. `properties` are the properties of the plan as a `Dict{String, Any}`, or the value,
 as plain data without keys of AbstractImageReconstruction; nested plans are
 [`SavedPlan`](@ref AbstractImageReconstruction.SavedPlan)s and nested values saved with their type
 [`SavedValue`](@ref AbstractImageReconstruction.SavedValue)s, which keep their types wherever the hook puts them.
-`version` is the version of the package of the modality that saved the file, a `VersionNumber`, or `nothing` if the
-file has none; it is there for the decisions of the hook only, since loading never depends on the version. Return
+`version` is the [`planversion`](@ref AbstractImageReconstruction.planversion) of the modality that saved the file, or
+`nothing` if the file has none; it is there for the decisions of the hook only, since loading never depends on the
+version. Return
 
 - `NewType => properties2`: the plan or value is loaded as `NewType` from the plain data `properties2`, as strictly as
   any other; nested plans and values of types that do not resolve are recovered in the same way;

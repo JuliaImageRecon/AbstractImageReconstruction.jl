@@ -120,6 +120,7 @@ AbstractImageReconstruction.addplans!
 AbstractImageReconstruction.addmodule!
 AbstractImageReconstruction.plannames
 AbstractImageReconstruction.modalityname
+AbstractImageReconstruction.planversion
 AbstractImageReconstruction.options
 AbstractImageReconstruction.testplans
 ```
