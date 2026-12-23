@@ -125,7 +125,8 @@ catch err
   showerror(stdout, err)
 end
 
-# Plan files do not hold links, so `savePlan` of a plan with links is an error.
+# Plan files hold links by the name of their function, so a link saved to a file needs a function with a name, see
+# [Saving and Loading Plans](saving.md).
 
 # ## Clearing and copying
 # `clear!` sets all properties to `missing`, and nested plans are kept and cleared. Each property keeps its

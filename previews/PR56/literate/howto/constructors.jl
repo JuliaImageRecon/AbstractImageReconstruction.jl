@@ -1,12 +1,12 @@
 include("../../literate/example/example_include_all.jl") #hide
-# # Custom Constructors and Preparation
+# # Constructors and State
 
 # The `@reconstruction` macro generates a keyword constructor and a positional constructor over the fields of an
-# algorithm. `build` uses the keyword constructor to create an algorithm from a `RecoPlan`. Three mechanisms customize how
-# an algorithm is constructed:
+# algorithm. An algorithm is ready to use once it is constructed, directly or with `build` from a `RecoPlan`, which
+# calls the keyword constructor. Three mechanisms customize the construction:
 
 # - The `@validate` block checks the fields in the keyword constructor
-# - `prepare` computes results of an algorithm after it is built
+# - `initstate` computes the state fields of an algorithm from its other fields
 # - Custom constructors resolve type parameters from settings
 
 # ## Validating fields
@@ -35,23 +35,104 @@ catch e
   e
 end
 
-# ## Preparing an algorithm
+# ## Holding state
 
-# `build` calls `AbstractImageReconstruction.prepare(algo)` after it constructed an algorithm. `prepare` runs once per
-# `build`, before the first reconstruction, and in a turn of the algorithm, so no reconstruction runs at the same time.
-# An algorithm can use it to check or log its configuration:
+# Data that an algorithm derives from its steps and settings, such as an operator or a normalization, is held in a
+# state field, marked with `@state`. The generated constructors call `AbstractImageReconstruction.initstate` with the
+# type and the other fields as a `NamedTuple`, and set the state fields it returns:
 
-@reconstruction struct LoggingAlgorithm <: AbstractImageReconstructionAlgorithm
-  factor::Float64 = 2.0
+@reconstruction struct NormalizedAlgorithm <: AbstractImageReconstructionAlgorithm
+  reference::Vector{Float64} = [1.0, 2.0, 2.0]
+  "Norm of the reference"
+  @state norm::Float64
 end
-AbstractImageReconstruction.perform(algo::LoggingAlgorithm, data) = algo.factor .* data
-function AbstractImageReconstruction.prepare(algo::LoggingAlgorithm)
-  @info "Prepared algorithm with factor $(algo.factor)"
+AbstractImageReconstruction.perform(algo::NormalizedAlgorithm, data) = data ./ algo.norm
+AbstractImageReconstruction.initstate(::Type{<:NormalizedAlgorithm}, fields) =
+  (; norm = sqrt(sum(abs2, fields.reference)))
+
+algo = NormalizedAlgorithm()
+reconstruct(algo, [3.0, 6.0])
+
+# A state field with a default, `@state name::T = default`, takes its default if `initstate` does not return it. A
+# state field without default that `initstate` does not return is an error. Without a method of `initstate`, all
+# state fields take their defaults.
+
+# State fields are not properties of plans: plans, plan files and paths only see the steps and settings.
+propertynames(toPlan(algo))
+
+# Since state is derived from the other fields, `==`, `hash`, `show` and cache keys of an algorithm ignore it.
+
+# ## Inferring type parameters from state
+
+# The constructors compute the state before they construct the struct, so a type parameter of the algorithm can be
+# the type of a state value. Here the type of the operator is a parameter, without a custom constructor:
+
+@reconstruction struct ScaledAlgorithm{O} <: AbstractImageReconstructionAlgorithm
+  scale::Float64 = 2.0
+  n::Int = 2
+  @state operator::O
+end
+AbstractImageReconstruction.initstate(::Type{<:ScaledAlgorithm}, fields) =
+  (; operator = fields.scale * ones(fields.n, fields.n))
+AbstractImageReconstruction.perform(algo::ScaledAlgorithm, data) = algo.operator * data
+
+algo = ScaledAlgorithm()
+typeof(algo)
+
+# ## Caching state
+
+# `initstate` runs with the cache stores of the new algorithm in scope, so cached steps and calls in it keep expensive
+# results across constructions (see [Caching Results](caching.md)). With the scope `:shared`, the algorithms
+# constructed in one `withcaches` context reuse the result:
+
+expensiveoperator(n) = ones(n, n)
+
+@reconstruction struct CachedOperatorAlgorithm <: AbstractImageReconstructionAlgorithm
+  n::Int = 2
+  factor::Float64 = 1.0
+  @state operator::Matrix{Float64}
+end
+AbstractImageReconstruction.initstate(::Type{<:CachedOperatorAlgorithm}, fields) =
+  (; operator = @cached :shared expensiveoperator(fields.n))
+AbstractImageReconstruction.perform(algo::CachedOperatorAlgorithm, data) = algo.factor * algo.operator * data
+
+store = CacheStore()
+algos = withcaches(store) do
+  [CachedOperatorAlgorithm(factor = factor) for factor in [1.0, 2.0]]
+end
+algos[1].operator === algos[2].operator
+
+# A plan is one way to provide such a context: `build` constructs the algorithms of a plan in `withcaches` with the
+# store of the plan, so all algorithms built from it reuse the result:
+plan = RecoPlan(CachedOperatorAlgorithm)
+for factor in [1.0, 2.0, 3.0]
+  plan.factor = factor
+  reconstruct(build(plan), [1.0, 1.0])
 end
 
-plan = RecoPlan(LoggingAlgorithm; factor = 3.0)
-algo = build(plan)
+# The operator was computed once for the three algorithms and found twice:
+cacheinfo(plan)
+
+# ## Computing state from the inputs
+
+# State that needs the inputs of a reconstruction, for example a measurement, cannot be computed at construction. It
+# is computed in `perform`, best with a cached step or call, which computes again only for other inputs. Alternatively,
+# `perform` writes it into a state field, since calls on one algorithm run one at a time:
+
+@reconstruction mutable struct BackgroundAlgorithm <: AbstractImageReconstructionAlgorithm
+  "Background, taken from the first data"
+  @state background::Union{Nothing, Vector{Float64}} = nothing
+end
+function AbstractImageReconstruction.perform(algo::BackgroundAlgorithm, data)
+  isnothing(algo.background) && (algo.background = copy(data))
+  return data .- algo.background
+end
+
+algo = BackgroundAlgorithm()
 reconstruct(algo, [1.0, 2.0])
+reconstruct(algo, [2.0, 4.0])
+
+# An immutable algorithm holds such state in a mutable container, such as a `Ref` or a `Dict`.
 
 # ## Using a custom constructor for type-dependent construction
 
@@ -78,3 +159,20 @@ reconstruct(algo, [1.0, 2.0])
 plan = toPlan(algo)
 plan.use_float32 = false
 typeof(build(plan))
+
+# A custom constructor computes the state itself. Cached steps and calls for it run in
+# `AbstractImageReconstruction.withinternals` with the type and the internals, which puts the stores of the new
+# algorithm in scope:
+
+@reconstruction constructor = false struct CustomStateAlgorithm <: AbstractImageReconstructionAlgorithm
+  n::Int
+  @state operator::Matrix{Float64}
+end
+function CustomStateAlgorithm(; n = 2)
+  internals = @reconstruction_internals CustomStateAlgorithm
+  operator = AbstractImageReconstruction.withinternals(() -> @cached(:shared, expensiveoperator(n)),
+                                                      CustomStateAlgorithm, internals)
+  return CustomStateAlgorithm(n, operator, internals)
+end
+
+CustomStateAlgorithm(n = 3).operator

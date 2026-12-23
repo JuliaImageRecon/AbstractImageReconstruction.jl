@@ -1,4 +1,4 @@
-include("../../literate/example/1_interface.jl") #hide
+isdefined(@__MODULE__, :Radon) || include("../../literate/example/1_interface.jl") #hide
 export AbstractIterativeRadonReconstructionParameters, IterativeRadonReconstructionParameters, IterativeRadonAlgorithm #hide
 
 # # Iterative Reconstruction
@@ -21,6 +21,22 @@ abstract type AbstractIterativeRadonReconstructionParameters <: AbstractRadonRec
   angles::Vector{Float64}
 end
 # The parameters of this struct can be grouped into three categories. The solver type just specifies which solver to use. The number of iterations and the regularization term could be abstracted into a nested `AbstractRadonParameters` which describes the parameters for the solver. Lastly the shape and angles are required to construct the linear operator.
+
+# The regularization terms are structs of RegularizedLeastSquares. Plan files hold values that the modality knows how to
+# write, so our modality `Radon` saves the terms with `lower` and reads them with `lift`. The fields describe each term,
+# so StructUtils converts a term to a dictionary of its fields and back. `StructUtils.make` builds a type without
+# fields, such as `PositiveRegularization`, by calling `lift`, so `lift` returns `T()` for such a type itself:
+using AbstractImageReconstruction.StructUtils
+StructUtils.lower(::Radon, reg::AbstractRegularization) = StructUtils.make(Dict{String, Any}, reg)
+function StructUtils.lift(::Radon, ::Type{T}, source::AbstractDict) where {T <: AbstractRegularization}
+  Base.issingletontype(T) && return T(), source
+  return StructUtils.make(Radon(), T, source)
+end
+# `StructUtils.make` calls the type it gets, here `L2Regularization{Float64}`, with the fields. `L2Regularization` only
+# has a constructor without type parameters, so it gets its own `lift`, which calls that constructor:
+StructUtils.lift(::Radon, ::Type{<:L2Regularization}, source::AbstractDict) = L2Regularization(source["λ"]), source
+# Since `reg` has an abstract element type, AbstractImageReconstruction saves the type of each term with it and calls
+# `lift` with that type.
 
 # We write the reconstruction step with the operator as a given argument. The solver works on vectors, hence `vec` and the reshaping into the result:
 function (params::IterativeRadonReconstructionParameters{T})(::Type{<:AbstractIterativeRadonAlgorithm}, op, data::AbstractArray{T, 4}) where {T}
@@ -51,5 +67,6 @@ function AbstractImageReconstruction.perform(algo::IterativeRadonAlgorithm, data
   return algo.reco(IterativeRadonAlgorithm, op, sinograms)
 end
 
-# Algorithms have no state fields: every field is a step or a setting. The operator is computed from the parameters in each call.
+# This algorithm has no state fields: every field is a step or a setting, and the operator is computed from the parameters in each call.
+# The how-tos on custom constructors and on caching show how an algorithm keeps such results.
 # If our algorithms require parametric types that the keyword constructor cannot infer, we can also create custom constructors. See the how-to on custom constructors for more information.

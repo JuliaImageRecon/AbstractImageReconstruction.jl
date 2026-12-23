@@ -1,7 +1,7 @@
 include("../../literate/example/example_include_all.jl") #hide
 
 # # Multi-Threading
-# `AbstractImageReconstruction` runs the calls on one algorithm one at a time. `reconstruct` waits for the turn of the algorithm, and calls run first in, first out.
+# `AbstractImageReconstruction` runs the calls on one algorithm one at a time. `reconstruct` waits until the algorithm is free.
 # The motivation behind this choice is that the nature of computations within an algorithm heavily impacts if multi-threading is beneficial or not.
 # For example, consider a GPU-accelerated reconstruction. There it might be faster to sequentially process all images on the GPU instead of processing them in parallel. Or consider the preprocessing step of the Radon example where we average our data. If we were to extend our algorithm to read sinograms from a file, it might be inefficient to partially read and average frames from the file in parallel.
 # Instead it would be more efficient to read the required file in one go and then average the frames in parallel.
@@ -22,7 +22,7 @@ algo = build(plan)
 #  # Store res
 # end
 # ```
-# Since calls on one algorithm run one at a time, this will not actually run in parallel. Instead each task waits for the reconstructions that arrived before it to finish.
+# Since calls on one algorithm run one at a time, this will not actually run in parallel. Instead the tasks wait for each other, in no defined order.
 # Each call returns its own result, so no task receives the result of another one.
 
 # If a user wants to explicitly use multi-threading, we could use the plan to create a new algorithm for each task:
@@ -37,7 +37,7 @@ algo = build(plan)
 
 # ## Reconstructing online
 # An online reconstruction receives frames from a running measurement. If the measurement is faster than the reconstruction, we can show the newest frame and skip the frames that arrive while the algorithm is busy.
-# `isready(algo)` is `true` if no call of the algorithm is running or waiting, and `wait(algo)` blocks until that is the case.
+# `isready(algo)` is `true` if no call of the algorithm is running, and `wait(algo)` blocks until that is the case.
 
 # Our online algorithm reconstructs every frame it receives:
 plan.pre.frames = Int64[]
@@ -65,8 +65,8 @@ setdiff(1:length(frames), shown)
 # `shown` holds the indices of the frames whose reconstructions were displayed. The skipped frames arrived while the
 # algorithm was busy; how many are skipped depends on how fast the reconstruction is compared to the measurement.
 
-# The result of each call belongs to the task that made it. `isready` can change right after it was read; a call made then waits for its turn and is still correct.
-# The order of the turns is the order in which the calls arrive at the algorithm. Tasks started at the same time, for example with `Threads.@spawn`, may arrive in either order.
+# The result of each call belongs to the task that made it. `isready` can change right after it was read; a call made then waits and is still correct.
+# If several calls wait, any of them can run next. To reconstruct frames in order, make the calls from one task, for example one that takes the frames from a `Channel`.
 
 # ## Multi-threaded steps
 # To further improve the performance of the reconstruction, we could implement specific multi-threaded processing steps for our algorithms. As an example, we will implement parallel processing for the iterative solver:

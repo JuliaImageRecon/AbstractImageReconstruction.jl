@@ -1,4 +1,4 @@
-include("../../literate/example/1_interface.jl") #hide
+isdefined(@__MODULE__, :Radon) || include("../../literate/example/1_interface.jl") #hide
 export AbstractDirectRadonReconstructionParameters, RadonFilteredBackprojectionParameters, RadonBackprojectionParameters, DirectRadonAlgorithm #hide
 
 # # Direct Reconstruction
@@ -93,7 +93,7 @@ end
 end
 
 # The macro generates:
-# - The struct with one hidden field for the internals of the algorithm, such as the queue in which calls of `reconstruct` wait for their turn
+# - The struct with one hidden field for the internals of the algorithm, such as its caches
 # - A keyword constructor `DirectRadonAlgorithm(; pre, reco)` and a positional constructor `DirectRadonAlgorithm(pre, reco)`
 # - The method `AbstractImageReconstruction.internals`, which returns the hidden field
 

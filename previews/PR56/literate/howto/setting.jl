@@ -66,10 +66,13 @@ catch err
 end
 
 # ## Handling errors
-# All keywords are checked before the first one is set. A name that exists nowhere in the tree is an error that
-# suggests similar names, and so is a value that fits none of the properties of its name. On an error nothing changes:
+# A name that exists nowhere in the tree is skipped with a warning that suggests similar names, so that one set of
+# keywords can serve several plans:
+setAll!(plan; iteration = 3)
+# A value that fits none of the properties of its name is an error. All keywords are checked before the first one is
+# set, so on an error nothing changes:
 try
-  setAll!(plan; iteration = 3, solver = FISTA)
+  setAll!(plan; iterations = "many", solver = FISTA)
 catch err
   showerror(stdout, err)
 end
