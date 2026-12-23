@@ -6,7 +6,7 @@ Abstract type for image reconstruction algorithms.
 
 An algorithm is a struct whose fields are its steps and settings, usually defined with [`@reconstruction`](@ref). It
 is run with [`reconstruct`](@ref), which calls the [`perform`](@ref AbstractImageReconstruction.perform) method of the
-algorithm. Calls on one algorithm run one at a time in the order of their arrival.
+algorithm. Calls on one algorithm run one at a time.
 
 # Interface
 
@@ -66,27 +66,24 @@ export AlgorithmInternals
 """
     AlgorithmInternals()
 
-Internal state of an algorithm that is not one of its properties: the queue in which calls of [`reconstruct`](@ref) and
-`lock` wait for their turn, and the stores of cached results (see [`@cached`](@ref)): a new store for `:algorithm`
+Internal state of an algorithm that is not one of its properties: whether a call of [`reconstruct`](@ref) or `lock` is
+running, and the stores of cached results (see [`@cached`](@ref)): a new store for `:algorithm`
 caches and, for `:shared` caches, the store of the enclosing [`withcaches`](@ref) or else the `:algorithm` store.
 `@reconstruction` adds a field `_internals::AlgorithmInternals` to an algorithm. An algorithm defined without the macro
 holds an `AlgorithmInternals` and implements [`internals`](@ref AbstractImageReconstruction.internals).
 """
 mutable struct AlgorithmInternals
+  # Notified when a run ends
   const condition::Threads.Condition
-  # Next ticket handed out to an arriving call
-  next::Int
-  # Ticket whose turn it is
-  serving::Int
-  # Tickets of calls that stopped waiting before their turn
-  const abandoned::Set{Int}
+  # Whether a call is running; holding a `ReentrantLock` instead would disable finalizers, which free GPU memory
+  busy::Bool
   # Store of the `:algorithm` caches
   const caches::CacheStore
   # Store of the `:shared` caches: the one of `withcaches`, otherwise the `:algorithm` store
   const shared::CacheStore
   function AlgorithmInternals()
     caches = CacheStore()
-    return new(Threads.Condition(), 0, 0, Set{Int}(), caches, something(SHAREDSTORE[], caches))
+    return new(Threads.Condition(), false, caches, something(SHAREDSTORE[], caches))
   end
 end
 Base.show(io::IO, ::AlgorithmInternals) = print(io, "AlgorithmInternals()")
@@ -128,7 +125,7 @@ cachescope(algo::AbstractImageReconstructionAlgorithm) = cachescope(typeof(algo)
     perform(algo::AbstractImageReconstructionAlgorithm, inputs...)
 
 Reconstruct an image from `inputs` with `algo` and return it. Algorithms implement this method; users call
-[`reconstruct`](@ref), which waits for the turn of the algorithm. Calling `perform` directly runs without a turn.
+[`reconstruct`](@ref), which waits until the algorithm is free. Calling `perform` directly does not wait.
 """
 perform(algo::AbstractImageReconstructionAlgorithm, inputs...) =
   throw(ArgumentError("`perform` is missing for algorithm type $(typeof(algo)) and inputs of types " *
@@ -171,53 +168,38 @@ const RUNNING = ScopedValue{Tuple}(())
 
 isrunning(algo) = any(a -> a === algo, RUNNING[])
 
-function taketurn!(state::AlgorithmInternals)
-  lock(state.condition)
-  try
-    ticket = state.next
-    state.next += 1
-    try
-      while state.serving != ticket
-        wait(state.condition)
-      end
-    catch
-      # A call that stops waiting must not keep or lose the turn
-      if state.serving == ticket
-        passturn_locked!(state)
-      else
-        push!(state.abandoned, ticket)
-      end
-      rethrow()
-    end
-  finally
-    unlock(state.condition)
+# Call with the condition locked
+function waitfree(state::AlgorithmInternals)
+  while state.busy
+    wait(state.condition)
   end
-  return nothing
 end
 
-function passturn_locked!(state::AlgorithmInternals)
-  state.serving += 1
-  while state.serving in state.abandoned
-    delete!(state.abandoned, state.serving)
-    state.serving += 1
+function acquire!(state::AlgorithmInternals)
+  lock(state.condition) do
+    waitfree(state)
+    state.busy = true
   end
-  notify(state.condition)
-  return nothing
 end
 
-passturn!(state::AlgorithmInternals) = lock(() -> passturn_locked!(state), state.condition)
+function release!(state::AlgorithmInternals)
+  lock(state.condition) do
+    state.busy = false
+    notify(state.condition)
+  end
+end
 
-function runturn(f, algo::AbstractImageReconstructionAlgorithm, caller::Symbol)
+function runexclusive(f, algo::AbstractImageReconstructionAlgorithm, caller::Symbol)
   if isrunning(algo)
     throw(ArgumentError("`$caller` called on an algorithm of type $(algorithmtype(algo)) that is already running " *
                         "in the current task"))
   end
   state = internals(algo)
-  taketurn!(state)
+  acquire!(state)
   try
     return with(f, RUNNING => (RUNNING[]..., algo), cachescope(algo))
   finally
-    passturn!(state)
+    release!(state)
   end
 end
 
@@ -225,56 +207,47 @@ export reconstruct
 """
     reconstruct(algo::AbstractImageReconstructionAlgorithm, inputs...)
 
-Reconstruct an image from `inputs` with `algo`: wait for the turn of `algo`, call
+Reconstruct an image from `inputs` with `algo`: wait until no other call of `algo` is running, call
 [`perform(algo, inputs...)`](@ref AbstractImageReconstruction.perform) and return its result or rethrow its error.
 
-Calls on one algorithm run one at a time in the order in which they arrive at the algorithm. Tasks started at the same
-time, for example with `Threads.@spawn`, may arrive in either order. A call that throws, also while it waits, passes the
-turn on.
+Calls on one algorithm run one at a time. The order of waiting calls is not defined: a caller that needs an order, such
+as a server, makes the calls from one task.
 
-A call made within the run of another algorithm, for example on an algorithm that is a step of the running one, takes a
-turn of the called algorithm like any other call. Calling `reconstruct` on an algorithm that is already running in the
+A call made within the run of another algorithm, for example on an algorithm that is a step of the running one, waits
+for the called algorithm like any other call. Calling `reconstruct` on an algorithm that is already running in the
 current task, itself or an outer algorithm of the chain of runs, throws an `ArgumentError` instead of deadlocking. Tasks
 spawned within a run belong to its chain. The body of `lock(f, algo)` counts as a run.
 """
 reconstruct(algo::AbstractImageReconstructionAlgorithm, inputs...) =
-  runturn(() -> perform(algo, inputs...), algo, :reconstruct)
+  runexclusive(() -> perform(algo, inputs...), algo, :reconstruct)
 
 """
     lock(f, algo::AbstractImageReconstructionAlgorithm)
 
-Wait for a turn of `algo` in the same queue as [`reconstruct`](@ref), call `f()` and pass the turn on. Return the result
-of `f()`. The body `f` counts as a run of `algo`: the same rules for nested calls apply as for `reconstruct`.
+Wait until no call of `algo` is running, call `f()` and return its result. The body `f` counts as a run of `algo`:
+other calls wait for it, and the same rules for nested calls apply as for [`reconstruct`](@ref).
 """
-Base.lock(f, algo::AbstractImageReconstructionAlgorithm) = runturn(f, algo, :lock)
+Base.lock(f, algo::AbstractImageReconstructionAlgorithm) = runexclusive(f, algo, :lock)
 
 """
     isready(algo::AbstractImageReconstructionAlgorithm)
 
-Return `true` if no call of `algo` is running or waiting. The result can change right after it is read; a call made then
-waits for its turn.
+Return `true` if no call of `algo` is running. The result can change right after it is read; a call made then waits.
 """
 function Base.isready(algo::AbstractImageReconstructionAlgorithm)
   state = internals(algo)
-  return lock(() -> state.serving == state.next, state.condition)
+  return lock(() -> !state.busy, state.condition)
 end
 
 """
     wait(algo::AbstractImageReconstructionAlgorithm)
 
-Block until no call of `algo` is running or waiting, see
+Block until no call of `algo` is running, see
 [`isready`](@ref Base.isready(::AbstractImageReconstructionAlgorithm)).
 """
 function Base.wait(algo::AbstractImageReconstructionAlgorithm)
   state = internals(algo)
-  lock(state.condition)
-  try
-    while state.serving != state.next
-      wait(state.condition)
-    end
-  finally
-    unlock(state.condition)
-  end
+  lock(() -> waitfree(state), state.condition)
   return nothing
 end
 

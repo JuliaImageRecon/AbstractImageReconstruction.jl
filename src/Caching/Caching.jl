@@ -2,7 +2,7 @@
 #
 # Stores.jl (included by AlgorithmInterface.jl): caches, stores, the scoped stores of a run and of a construction,
 # lookup and computation
-# Keys.jl: key entries of values (origins, `cachekey`, defaults)
+# Keys.jl: key entries of values (`cachekey`, defaults)
 # Macro.jl: the `@cached` macro
 # Interface.jl: functions on stores and algorithms (`cachesize!`, `cacheinfo`, ...)
 

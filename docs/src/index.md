@@ -17,7 +17,7 @@ Algorithms can be extended either by defining new parameter types (new processin
 ## Features
 
 * Reconstruction control flow defined with multiple dispatch on extensible and exchangeable type hierarchies
-* Separation of data processing (callable parameter objects) and running (algorithms that run calls one at a time, first in, first out)
+* Separation of data processing (callable parameter objects) and running (algorithms that run calls one at a time)
 * Storing, loading, and manipulating of reconstruction algorithms with (partially) specified parameters via `RecoPlan`
 * Observing and linking parameters of plans with `Observables.jl`
 * Parameter sweeps and other generic utilities
@@ -83,7 +83,7 @@ Most of the remaining documentation of the package is presented in the form of a
 
 Algorithms and parameters have a clear separation of concerns:
 
-- **Algorithms** are structs whose fields are steps and settings. Their `perform` method passes the inputs through the steps. `reconstruct` runs the calls on one algorithm one at a time, first in, first out.
+- **Algorithms** are structs whose fields are steps and settings. Their `perform` method passes the inputs through the steps. `reconstruct` runs the calls on one algorithm one at a time.
 - **Parameters** handle data processing via callable interface (`param(AlgorithmType, inputs...)`). Steps receive the type of the algorithm without its type parameters.
 
 Parameters can be composed using the `@chain` macro to create processing pipelines. See [Interface](generated/example/1_interface.md) for implementation details.
@@ -162,7 +162,7 @@ Advanced construction patterns:
 
 Control parallel execution strategies:
 
-- Calls on one algorithm run one at a time, first in, first out, and each call gets its own result
+- Calls on one algorithm run one at a time, and each call gets its own result
 - `isready` and `wait` for online reconstructions that skip frames while busy
 - Parallelization at algorithm level (separate instances) or processing step level
 - See [Multi-Threading](generated/howto/multi_threading.md)

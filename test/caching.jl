@@ -1,4 +1,4 @@
-# Caching with @cached: both forms, scopes and stores, keys, origins, guarantees, sizes and information. Computations
+# Caching with @cached: both forms, scopes and stores, keys, guarantees, sizes and information. Computations
 # are counted with `tick!` inside the cached functions. Every test that could deadlock runs with a timeout.
 
 # Counters
@@ -250,26 +250,12 @@ mutable struct CacheFileLike
 end
 AIR.cachekey(x::CacheFileLike) = (x.path, bycontents(x.data))
 
-# Origins
+# Results passed on
 const CACHE_BIG = 2^18 + 1 # Float64 elements: more than 2 MiB
 make_big(n) = (tick!(:makebig); fill(Float64(n), CACHE_BIG))
 use_big(S) = (tick!(:usebig); sum(S))
-use_big2(S) = (tick!(:usebig2); sum(S))
 # A result in an immutable wrapper, as `transpose` gives it
 make_wrapped(n) = (tick!(:makewrapped); transpose(fill(Float64(n), CACHE_BIG)))
-use_holder(h) = (tick!(:usebig); sum(h.S))
-make_pair(n) = (tick!(:makepair); (fill(Float64(n), CACHE_BIG), n))
-struct CacheHolder
-  S::Vector{Float64}
-  n::Int
-end
-make_holder(n) = (tick!(:makeholder); CacheHolder(fill(Float64(n), CACHE_BIG), n))
-make_nested(n) = (tick!(:makenested); ((S = fill(Float64(n), CACHE_BIG),),))
-# The result is at depth 0: arrays up to depth 3 below it get origins
-make_depth3(n) = (tick!(:makedepth); (((fill(Float64(n), CACHE_BIG),),),))
-make_depth4(n) = (tick!(:makedepth); ((((fill(Float64(n), CACHE_BIG),),),),))
-pass_through(A) = (tick!(:passthrough); A)
-pass_through_tuple(A) = (tick!(:passthrough); (A, 1))
 
 # An array whose elements must not be read
 mutable struct CachePoisonArray <: AbstractVector{Float64}
@@ -281,7 +267,6 @@ function Base.getindex(::CachePoisonArray, ::Int)
   Threads.atomic_add!(CACHE_POISON_READS, 1)
   error("an element of a CachePoisonArray was read")
 end
-make_poison(n) = (tick!(:makepoison); CachePoisonArray(n))
 use_poison(P) = (tick!(:usepoison); P.n)
 
 @noinline function cache_weak_result(algo)
@@ -785,11 +770,12 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       @test computes(algo, reshape(collect(1:6), 3, 2)) == 1
       @test computes(algo, Int64[0, 0]) == 1
       @test computes(algo, Float64[0, 0]) == 1
-      # The 1 MiB boundary
-      @test computes(algo, zeros(UInt8, 2^20)) == 1
-      @test computes(algo, zeros(UInt8, 2^20)) == 0
-      err = thrown(() -> computes(algo, zeros(UInt8, 2^20 + 1)))
-      @test err isa ArgumentError
+      # Large arrays
+      big = zeros(UInt8, 2^22)
+      @test computes(algo, big) == 1
+      @test computes(algo, copy(big)) == 0
+      big[end] = 1
+      @test computes(algo, big) == 1
       # Small arrays of other elements
       @test computes(algo, ["a", "b"]) == 1
       @test computes(algo, ["a", "b"]) == 0
@@ -803,37 +789,28 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       @test computes(algo, nested) == 1
       # Their elements go through the same rules
       @test thrown(() -> computes(algo, Any[CacheOpaque(1)])) isa ArgumentError
-      @test thrown(() -> computes(algo, Any[zeros(2^18)])) isa ArgumentError
-      # Larger arrays of other elements
-      @test thrown(() -> computes(algo, fill("a", 2^17 + 1))) isa ArgumentError
       # Struct fields and closures go through the same rules
-      @test thrown(() -> computes(algo, CacheValue(1, zeros(2^18)))) isa ArgumentError
-      @test thrown(() -> computes(algo, make_big_closure())) isa ArgumentError
+      @test computes(algo, make_big_closure()) == 1
+      @test computes(algo, make_big_closure()) == 0
       @test thrown(() -> computes(algo, CacheWrapper(CacheOpaque(1)))) isa ArgumentError
       @test thrown(() -> computes(algo, (1, CacheOpaque(1)))) isa ArgumentError
       # The algorithm keeps working
       @test computes(algo, 12345) == 1
     end
 
+    @testset "Keys that read very large arrays warn once" begin
+      reset_ticks!()
+      plan, algo = planned()
+      hugearg = zeros(UInt8, AIR.SLOW_KEY_BYTES + 1)
+      run() = inrun(algo, () -> @cached :shared name=:slowkey length(hugearg))
+      @test_logs (:warn, r"cache `slowkey`.*argument `hugearg`.*pass `key`") match_mode=:any run()
+      @test_logs min_level=Base.CoreLogging.Warn inrun(algo, () -> @cached :shared name=:slowkey2 length(bycontents(hugearg)))
+    end
+
     @testset "Errors name the cache and the argument" begin
       reset_ticks!()
       plan, algo = planned()
-      # Large arrays
-      bigarg = zeros(UInt8, 2^20 + 1)
-      err = thrown(() -> inrun(algo, () -> @cached :shared key_any(bigarg)))
-      @test err isa ArgumentError
-      msg = errmessage(err)
-      @test occursin("key_any", msg)
-      @test occursin("bigarg", msg)
-      for word in ("key", "cachekey", "byidentity", "bycontents")
-        @test occursin(word, msg)
-      end
       p = CacheArgParams()
-      err = thrown(() -> inrun(algo, () -> p(CacheProbeAlgo, bigarg)))
-      @test err isa ArgumentError
-      msg = errmessage(err)
-      @test occursin("CacheArgParams", msg)
-      @test occursin("data", msg)
       # Mutable values
       opaquearg = CacheOpaque(1)
       err = thrown(() -> inrun(algo, () -> @cached :shared key_any(opaquearg)))
@@ -869,7 +846,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
       @test inrun(algo, () -> @cached :shared key=(n,) cache_call(n, length(big2))) == 2^18
       @test ticks(:call) == 1
       # Its entries go through the same rules
-      @test thrown(() -> inrun(algo, () -> @cached :shared key=(big1,) cache_call(n))) isa ArgumentError
+      @test thrown(() -> inrun(algo, () -> @cached :shared key=(CacheOpaque(1),) cache_call(n))) isa ArgumentError
       # Steps: the key ignores S
       p = CacheKeyParams(n = 2)
       @test inrun(algo, () -> p(CacheProbeAlgo, [1, 2], big1)) == 6 + 2^18
@@ -1012,126 +989,47 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     end
   end
 
-  @testset "Origins" begin
+  @testset "Results passed on" begin
 
-    @testset "A result passed on is not read" begin
+    @testset "Results enter keys by their contents" begin
       reset_ticks!()
-      Threads.atomic_xchg!(CACHE_POISON_READS, 0)
       plan, a1 = planned()
       a2 = build(plan)
-      @test inrun(a1, () -> (@cached :shared use_poison(@cached :shared make_poison(3)))) == 3
-      @test inrun(a2, () -> (@cached :shared use_poison(@cached :shared make_poison(3)))) == 3
-      @test ticks(:makepoison) == 1
+      for algo in (a1, a2)
+        @test inrun(algo, () -> @cached :shared use_big(@cached :shared make_big(2))) == 2 * CACHE_BIG
+        @test inrun(algo, () -> @cached :shared use_big(copy(@cached :shared make_big(2)))) == 2 * CACHE_BIG
+      end
+      @test (ticks(:makebig), ticks(:usebig)) == (1, 1)
+      # In an immutable wrapper
+      for _ in 1:2
+        @test inrun(a1, () -> @cached :shared name=:wrapped use_big(@cached :shared make_wrapped(2))) == 2 * CACHE_BIG
+      end
+      @test (ticks(:makewrapped), ticks(:usebig)) == (1, 2)
+    end
+
+    @testset "A result changed in place computes again" begin
+      reset_ticks!()
+      plan, algo = planned()
+      S = inrun(algo, () -> @cached :shared make_big(1))
+      @test inrun(algo, () -> @cached :shared use_big(S)) == CACHE_BIG
+      S[1] = 3
+      @test inrun(algo, () -> @cached :shared use_big(S)) == CACHE_BIG + 2
+    end
+
+    @testset "An explicit key does not read the array" begin
+      reset_ticks!()
+      Threads.atomic_xchg!(CACHE_POISON_READS, 0)
+      plan, algo = planned()
+      n = 3
+      for _ in 1:2
+        @test inrun(algo, () -> @cached :shared key=(n,) use_poison(CachePoisonArray(n))) == 3
+      end
       @test ticks(:usepoison) == 1
       @test CACHE_POISON_READS[] == 0
-      # Without an origin its contents are read
-      @test thrown(() -> inrun(a1, () -> @cached :shared use_poison(CachePoisonArray(3)))) !== nothing
-      @test ticks(:usepoison) == 1
-
-      # A large array
-      @test inrun(a1, () -> @cached :shared use_big(@cached :shared make_big(2))) == 2 * CACHE_BIG
-      @test inrun(a2, () -> @cached :shared use_big(@cached :shared make_big(2))) == 2 * CACHE_BIG
-      @test ticks(:makebig) == 1
-      @test ticks(:usebig) == 1
-      # Steps too
-      p = CacheArgParams()
-      @test inrun(a1, () -> p(CacheProbeAlgo, @cached :shared make_big(2))) == CACHE_BIG
-      @test ticks(:argstep) == 1
+      @test thrown(() -> inrun(algo, () -> @cached :shared use_poison(CachePoisonArray(n)))) !== nothing
     end
 
-    @testset "Arrays inside tuples and structs" begin
-      reset_ticks!()
-      plan, algo = planned()
-      @test inrun(algo, () -> begin
-        S, n = @cached :shared make_pair(1)
-        @cached :shared use_big(S)
-      end) == CACHE_BIG
-      @test inrun(algo, () -> begin
-        h = @cached :shared make_holder(2)
-        (@cached :shared name=:use_field use_big(h.S)) + (@cached :shared use_holder(h))
-      end) == 4 * CACHE_BIG
-      @test inrun(algo, () -> begin
-        r = @cached :shared make_nested(3)
-        @cached :shared name=:use_nested use_big(r[1].S)
-      end) == 3 * CACHE_BIG
-      # Twice: all found
-      inrun(algo, () -> begin
-        S, n = @cached :shared make_pair(1)
-        @cached :shared use_big(S)
-      end)
-      @test ticks(:makepair) == 1
-      @test ticks(:makeholder) == 1
-      @test ticks(:makenested) == 1
-      @test ticks(:usebig) == 4
-    end
-
-    @testset "Arrays in immutable wrappers" begin
-      reset_ticks!()
-      plan, algo = planned()
-      for _ in 1:2
-        @test inrun(algo, () -> @cached :shared use_big(@cached :shared make_wrapped(2))) == 2 * CACHE_BIG
-      end
-      @test ticks(:makewrapped) == 1
-      @test ticks(:usebig) == 1
-    end
-
-    @testset "A copy has no origin" begin
-      reset_ticks!()
-      plan, algo = planned()
-      err = thrown(() -> inrun(algo, () -> @cached :shared use_big(copy(@cached :shared make_big(4)))))
-      @test err isa ArgumentError
-      @test thrown(() -> inrun(algo, () -> @cached :shared use_big((@cached :shared make_big(4)) .+ 1))) isa ArgumentError
-      @test ticks(:usebig) == 0
-    end
-
-    @testset "Origins up to depth 3" begin
-      reset_ticks!()
-      plan, algo = planned()
-      depth3() = inrun(algo, () -> @cached :shared use_big((@cached :shared maxsize=2 make_depth3(1))[1][1][1]))
-      depth4() = inrun(algo, () -> @cached :shared use_big((@cached :shared maxsize=2 make_depth4(1))[1][1][1][1]))
-      @test depth3() == CACHE_BIG
-      err = thrown(depth4)
-      @test err isa ArgumentError
-      @test ticks(:makedepth) == 2
-      @test ticks(:usebig) == 1
-    end
-
-    @testset "Arrays passed through get no origin" begin
-      reset_ticks!()
-      plan, algo = planned()
-      for (k, f) in enumerate((pass_through, pass_through_tuple))
-        A = [1, 2, 3, k]
-        result = inrun(algo, () -> @cached :shared name=:pass maxsize=4 f(A))
-        @test (result isa Tuple ? result[1] : result) === A
-        @test computes(algo, A) == 1
-        A[1] = 9 # its key entry is its contents, not the key of the result it was passed through
-        @test computes(algo, A) == 1
-      end
-      # An array with an origin keeps it
-      status = inrun(algo, () -> begin
-        S = @cached :shared make_big(3)
-        T = @cached :shared pass_through(S)
-        T === S && (@cached :shared use_big(T)) == 3 * CACHE_BIG
-      end)
-      @test status
-    end
-
-    @testset "Emptying a cache gives recomputed arrays new origins" begin
-      reset_ticks!()
-      plan, algo = planned()
-      pipeline() = inrun(algo, () -> @cached :shared maxsize=4 use_big(@cached :shared make_big(8)))
-      @test pipeline() == 8 * CACHE_BIG
-      @test pipeline() == 8 * CACHE_BIG
-      @test (ticks(:makebig), ticks(:usebig)) == (1, 1)
-      empty!(plan, :make_big)
-      @test nentries(plan, :use_big) == 1
-      @test pipeline() == 8 * CACHE_BIG
-      @test (ticks(:makebig), ticks(:usebig)) == (2, 2)
-      @test pipeline() == 8 * CACHE_BIG
-      @test (ticks(:makebig), ticks(:usebig)) == (2, 2)
-    end
-
-    @testset "Origins do not keep arrays alive" begin
+    @testset "Caches do not keep dropped results alive" begin
       reset_ticks!()
       plan, algo = planned()
       wr = cache_weak_result(algo)
@@ -1141,39 +1039,6 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
         GC.gc(true)
       end
       @test wr.value === nothing
-      # The store keeps working
-      @test inrun(algo, () -> @cached :shared use_big(@cached :shared make_big(7))) == 7 * CACHE_BIG
-      @test ticks(:makebig) == 2
-    end
-
-    @testset ":algorithm origins only within the same algorithm" begin
-      reset_ticks!()
-      plan, a1 = planned()
-      a2 = build(plan)
-      S = inrun(a1, () -> @cached :algorithm make_big(5))
-      @test inrun(a1, () -> @cached :algorithm use_big(S)) == 5 * CACHE_BIG
-      @test ticks(:usebig) == 1
-      @test thrown(() -> inrun(a2, () -> @cached :algorithm use_big(S))) isa ArgumentError
-      @test thrown(() -> inrun(a2, () -> @cached :shared use_big2(S))) isa ArgumentError
-      @test ticks(:usebig) == 1
-      @test ticks(:usebig2) == 0
-
-      # :shared origins are used by all algorithms of the plan
-      T = inrun(a1, () -> @cached :shared make_big(6))
-      @test inrun(a2, () -> @cached :shared use_big2(T)) == 6 * CACHE_BIG
-      @test inrun(a1, () -> @cached :shared use_big2(T)) == 6 * CACHE_BIG
-      @test ticks(:usebig2) == 1
-
-      # Algorithms built from another plan have their own stores
-      # :algorithm caches use :shared origins
-      @test inrun(a1, () -> @cached :algorithm name=:use_plan_origin use_big2(T)) == 6 * CACHE_BIG
-      @test ticks(:usebig2) == 2
-      # :shared caches never use :algorithm origins, also within the same algorithm
-      @test thrown(() -> inrun(a1, () -> @cached :shared name=:use_algo_origin use_big2(S))) isa ArgumentError
-      @test ticks(:usebig2) == 2
-
-      other = build(RecoPlan(CacheProbeAlgo))
-      @test thrown(() -> inrun(other, () -> @cached :shared use_big2(T))) isa ArgumentError
     end
   end
 
@@ -1406,7 +1271,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
   end
 
   @testset "emptycaches! of the plan store after the source changed" begin
-    # An :algorithm cache keyed by the origin of a :shared result must not return a result of the old source
+    # An :algorithm cache that takes a :shared result must not return a result of the old source
     reset_ticks!()
     plan, algo = planned()
     CACHE_SOURCE[] = 1.0
@@ -1513,7 +1378,7 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
 
   @testset "Regressions" begin
 
-    @testset "Arrays passed through get no origin when the key leaves them out" begin
+    @testset "Arrays passed through keep their own key when the key leaves them out" begin
       reset_ticks!()
       plan, algo = planned()
       A = [1, 2, 3, 10]

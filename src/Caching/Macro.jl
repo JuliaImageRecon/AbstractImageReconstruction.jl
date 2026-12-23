@@ -40,20 +40,16 @@ its result without caching.
 The default key of a step consists of the parameters, `algorithmtype` of the algorithm and all inputs; the key of a
 call of the function and all arguments. Keys are compared with `isequal`. Each value enters the key by the first of:
 
-1. Its origin: a mutable array that a cache of the same store computed, also inside tuples, named tuples, struct
-   fields and immutable arrays such as `SparseMatrixCSC` or `Transpose` of a result up to a depth of 3, enters with the
-   key of that result. The array itself is not read. A copy or other derived array has no origin. An input array that a result returns keeps its own key entry and gets no origin.
-   Arrays computed after
-   [`empty!`](@ref Base.empty!(::Union{CacheStore, AbstractImageReconstructionAlgorithm}, ::Symbol)) or
-   [`emptycaches!`](@ref) of their store have new origins. Origins of `:algorithm` caches are used only within the
-   same algorithm, origins of `:shared` caches in all caches of the run.
-2. [`cachekey`](@ref AbstractImageReconstruction.cachekey) of the value, defined by packages.
-3. Defaults: numbers, strings, symbols, types, `nothing`, `missing` and named functions by value; tuples, named
+1. [`cachekey`](@ref AbstractImageReconstruction.cachekey) of the value, defined by packages.
+2. Defaults: numbers, strings, symbols, types, `nothing`, `missing` and named functions by value; tuples, named
    tuples, immutable structs and arrays, closures and parameters by their type and fields; algorithms by their type
-   and visible fields; mutable arrays of bits types up to 1 MiB by element type, size and a SHA-256 digest; other arrays up to 1 MiB by
-   element type, size and their elements. Larger arrays and other mutable values throw an `ArgumentError` that names
-   the cache and the argument. [`byidentity`](@ref) and [`bycontents`](@ref) select the identity or the full contents
-   of a value instead.
+   and visible fields; mutable arrays of bits types by element type, size and a SHA-256 digest; other arrays by
+   element type, size and their elements. Other mutable values throw an `ArgumentError` that names the cache and the
+   argument. [`byidentity`](@ref) and [`bycontents`](@ref) select the identity or the contents of a value instead.
+
+Arrays are read on every call to compute the key, at about 4 seconds per GB; arrays of more than 256 MiB log a warning.
+For a step that takes a large array, such as a system matrix, `key` lists the values that determine the array instead.
+A value missing in `key` gives results of other inputs.
 
 The key of a step also contains a version of its method: a step redefined, for example with Revise, computes again.
 The key of a call contains the function, not its methods: after a redefinition, [`emptycaches!`](@ref) drops the
@@ -250,15 +246,9 @@ function expandmethod(scope::Symbol, options, def)
   else
     keyvalues, argnames = keyoption(options.key)
   end
-  inputs = Any[argname for (argname, _) in positional[2:end]]
-  for kwarg in kwargs
-    argname, _, vararg = argumentparts(kwarg)
-    push!(inputs, vararg ? :($Base.values($argname)) : argname)
-  end
 
   site = CacheSite(scope, name, options.maxsize, Tuple(argnames), version)
-  newbody = Expr(:block, :(return $AbstractImageReconstruction.cached(() -> $body, $site, () -> $keyvalues,
-                                                                      () -> $(Expr(:tuple, inputs...)))))
+  newbody = Expr(:block, :(return $AbstractImageReconstruction.cached(() -> $body, $site, () -> $keyvalues)))
   return :($Base.@__doc__ $(Expr(def.head, sig, newbody)))
 end
 
@@ -316,7 +306,6 @@ function expandcall(scope::Symbol, options, call)
     callexpr = Expr(:call, f, callargs...)
   end
 
-  inputs = Expr(:tuple, values[2:end]...)
   if isnothing(options.key)
     keyvalues = Expr(:tuple, values...)
   else
@@ -324,5 +313,5 @@ function expandcall(scope::Symbol, options, call)
   end
   site = CacheSite(scope, name, options.maxsize, Tuple(argnames), nothing)
   return Expr(:let, Expr(:block, bindings...),
-              :($AbstractImageReconstruction.cached(() -> $callexpr, $site, () -> $keyvalues, () -> $inputs)))
+              :($AbstractImageReconstruction.cached(() -> $callexpr, $site, () -> $keyvalues)))
 end

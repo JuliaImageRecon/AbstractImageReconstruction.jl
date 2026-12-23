@@ -26,13 +26,12 @@ end
     empty!(algo::AbstractImageReconstructionAlgorithm, name::Symbol)
 
 Drop all results of the cache `name` of `store` or of the `:algorithm` store of `algo` and reset its numbers of hits
-and misses. Arrays computed afterwards have new origins, so caches that take them as inputs compute again.
+and misses.
 """
 function Base.empty!(owner::CacheOwner, name::Symbol)
   store = cachestore(owner)
   lock(store.lock) do
     haskey(store.caches, name) && empty!(store.caches[name].entries)
-    store.generation += 1
   end
   return owner
 end
@@ -48,7 +47,6 @@ function emptycaches!(owner::CacheOwner)
   store = cachestore(owner)
   lock(store.lock) do
     foreach(cache -> empty!(cache.entries), values(store.caches))
-    store.generation += 1
   end
   return owner
 end

@@ -108,10 +108,10 @@ op1 === op2
 
 # ## Keying arrays
 
-# Small arrays, such as the angles, enter a key with a digest of their elements. A large array (more than 1 MiB)
-# without an origin, a `key` option, a `cachekey` method, `byidentity` or `bycontents` is an error. An array that a
-# cache computed enters the key of a later cached step or call with the key of the result it came from, its origin.
-# As an example, we store the sinograms in a file and load them with a cached call:
+# Arrays, such as the angles, enter a key with a digest of their elements. The digest reads the whole array on every
+# call, which takes about 4 seconds per GB, so a very large array logs a warning. For such an array, the option `key`
+# lists the values that determine it instead. As an example, we store the sinograms in a file and load them with a
+# cached call:
 struct SinogramFile
   path::String
   size::NTuple{4, Int}
@@ -137,7 +137,7 @@ end
 
 function AbstractImageReconstruction.perform(algo::FileRadonAlgorithm, file::SinogramFile)
   data = @cached :shared loadsinograms(file)
-  return @cached :shared name=:preprocessing algo.pre(FileRadonAlgorithm, data)
+  return @cached :shared name=:preprocessing key=(algo.pre, file) algo.pre(FileRadonAlgorithm, data)
 end
 
 fileplan = RecoPlan(FileRadonAlgorithm; pre = RecoPlan(RadonPreprocessingParameters; numAverages = 5))
@@ -145,22 +145,15 @@ filealgo = build(fileplan)
 averaged = reconstruct(filealgo, file)
 reconstruct(filealgo, file) === averaged
 
-# The name option names the cache `preprocessing`; without it, the call would name it `pre`. The data have more than
-# 1 MiB, yet the preprocessing finds its result without reading them: they enter its key by their origin. A copy of
-# the data has no origin, and as a large array without a key it is an error:
-try
-  lock(filealgo) do
-    data = @cached :shared loadsinograms(file)
-    @cached :shared sum(copy(data))
-  end
-catch e
-  e
-end
+# The option `name` names the cache `preprocessing`; without it, the call would name it `pre`. The option `key` replaces
+# the whole default key. The data are determined by the file, so the key contains the file and not the data, and the
+# second run does not read them for the key. The key must contain everything the result depends on: without `algo.pre`,
+# another number of averages would return the old result.
 
 # There are several ways to key such an array:
 # - The `key` option replaces the default key by an expression of the arguments.
 # - `byidentity(x)` keys `x` by its identity. This promises that `x` is not changed in place.
-# - `bycontents(x)` keys `x` by a digest of all its elements, whatever its size.
+# - `bycontents(x)` keys `x` by its contents, also if its type has a `cachekey`, and without a warning.
 #
 # In a call, an argument can be wrapped directly; the function receives the array itself:
 lock(() -> (@cached :algorithm sum(bycontents(sinograms))), filealgo)
@@ -183,8 +176,7 @@ lock(() -> (@cached :algorithm key = (size(sinograms),) length(sinograms)), file
 cachesize!(plan, :radonoperator, 4)
 cacheinfo(plan, :radonoperator).maxsize
 
-# `empty!` drops the results of one cache and resets its counts; arrays it computes afterwards have new origins, so
-# caches that take them compute again. `emptycaches!` drops the results of all caches:
+# `empty!` drops the results of one cache and resets its counts, `emptycaches!` drops the results of all caches:
 empty!(plan, :radonoperator)
 emptycaches!(fileplan)
 cacheinfo(fileplan)

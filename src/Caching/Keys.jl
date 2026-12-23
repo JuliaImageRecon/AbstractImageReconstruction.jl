@@ -45,9 +45,9 @@ byidentity(x) = ByIdentity(x)
 """
     bycontents(x::AbstractArray)
 
-Mark the array `x` to enter the key of a cached result by a SHA-256 digest of its elements, whatever its size. Arrays
-that are not `Array`, for example GPU arrays, are copied to the host for the digest. Arrays of elements that are not
-bits types enter with the key entries of their elements.
+Mark the array `x` to enter the key of a cached result by its contents, also if it has a [`cachekey`](@ref), and without
+the warning for large arrays: by a SHA-256 digest of its elements or, if they are not bits types, by the key entries of
+its elements. Arrays that are not `Array`, for example GPU arrays, are copied to the host for the digest.
 
 In the call form of [`@cached`](@ref), an argument may be wrapped directly; the function receives `x`.
 """
@@ -82,27 +82,24 @@ end
 Base.isequal(a::EgalEntry, b::EgalEntry) = a.value === b.value
 Base.hash(a::EgalEntry, h::UInt) = hash(objectid(a.value), hash(EgalEntry, h))
 
-# Arrays up to this number of bytes enter keys with their contents
-const SMALL_ARRAY_BYTES = 1 << 20
+# Reading arrays of more bytes for a key takes about a second or longer and warns
+const SLOW_KEY_BYTES = 1 << 28
 # Nesting depth of key entries after which a value is considered cyclic
 const MAX_KEY_DEPTH = 64
 
-# Where a key is computed: the store of the cache, the shared store whose origins an algorithm cache also uses, the
-# modality of the run, and the cache and argument for error messages
+# Where a key is computed: the modality of the run, and the cache and argument for messages
 struct KeyContext
-  store::CacheStore
-  originshared::Union{Nothing, CacheStore}
   modality::Any
   cachename::Symbol
   argname::String
 end
 
-function makekey(store::CacheStore, originshared, modality, site::CacheSite, values::Tuple)
+function makekey(modality, site::CacheSite, values::Tuple)
   if length(values) != length(site.argnames)
     throw(ArgumentError("cache `$(site.name)`: $(length(values)) key values for $(length(site.argnames)) names"))
   end
   entries = map(values, site.argnames) do value, argname
-    keyentry(KeyContext(store, originshared, modality, site.name, argname), value, 0)
+    keyentry(KeyContext(modality, site.name, argname), value, 0)
   end
   return isnothing(site.version) ? entries : (site.version, site.name, entries...)
 end
@@ -111,10 +108,6 @@ function keyentry(kc::KeyContext, x, depth::Int)
   if depth > MAX_KEY_DEPTH
     throw(ArgumentError("cache `$(kc.cachename)`: argument `$(kc.argname)` is nested deeper than $MAX_KEY_DEPTH " *
                         "levels (cyclic?) at a value of type $(typeof(x)); pass `key` or define `cachekey`"))
-  end
-  if x isa AbstractArray && ismutable(x)
-    origin = findorigin(kc, x)
-    isnothing(origin) || return origin
   end
   k = isnothing(kc.modality) ? cachekey(x) : cachekey(kc.modality, x)
   if !(k isa NoCacheKey)
@@ -125,14 +118,6 @@ function keyentry(kc::KeyContext, x, depth::Int)
     return (CacheKeyTag(), typeof(x), keyentry(kc, k, depth + 1))
   end
   return defaultentry(kc, x, depth)
-end
-
-function findorigin(kc::KeyContext, x)
-  origin = lookuporigin(kc.store, x)
-  if isnothing(origin) && !isnothing(kc.originshared)
-    origin = lookuporigin(kc.originshared, x)
-  end
-  return origin
 end
 
 const ValueLike = Union{Number, AbstractString, Symbol, AbstractChar, Nothing, Missing, Type, Module}
@@ -151,17 +136,12 @@ end
 defaultentry(kc::KeyContext, x::AbstractRange, depth) = fieldsentry(kc, x, depth)
 
 function defaultentry(kc::KeyContext, x::AbstractArray, depth)
-  # Immutable arrays, such as `SparseMatrixCSC`, `Transpose` or views, by their fields: arrays in them find origins
+  # Immutable arrays, such as `SparseMatrixCSC`, `Transpose` or views, by their fields
   ismutable(x) || return fieldsentry(kc, x, depth)
   T = eltype(x)
-  if isbitstype(T)
-    nbytes = length(x) * sizeof(T)
-    nbytes <= SMALL_ARRAY_BYTES || throw(largearrayerror(kc, x, nbytes))
-    haspadding(T) || return digestentry(x)
-  elseif length(x) * sizeof(Ptr{Cvoid}) > SMALL_ARRAY_BYTES
-    throw(largearrayerror(kc, x, length(x) * sizeof(Ptr{Cvoid})))
-  end
-  return elemententry(kc, x, depth)
+  nbytes = length(x) * (isbitstype(T) ? sizeof(T) : sizeof(Ptr{Cvoid}))
+  nbytes > SLOW_KEY_BYTES && warnslowkey(kc, x, nbytes)
+  return isbitstype(T) && !haspadding(T) ? digestentry(x) : elemententry(kc, x, depth)
 end
 
 function defaultentry(kc::KeyContext, x, depth)
@@ -184,11 +164,11 @@ function fieldsentry(kc::KeyContext, x, depth)
   return (typeof(x), entries...)
 end
 
-function largearrayerror(kc::KeyContext, x, nbytes)
-  return ArgumentError("cache `$(kc.cachename)`: argument `$(kc.argname)` holds an array of type $(typeof(x)) " *
-                       "with $(Base.format_bytes(nbytes)), more than 1 MiB, and " *
-                       "no origin in the cache; pass `key` to `@cached`, define `AbstractImageReconstruction." *
-                       "cachekey` or wrap it with `byidentity` or `bycontents`")
+# Once per cache and argument
+function warnslowkey(kc::KeyContext, x, nbytes)
+  @warn "cache `$(kc.cachename)`: the key reads all $(Base.format_bytes(nbytes)) of an array of type $(typeof(x)) in " *
+        "argument `$(kc.argname)` on every call, which is slow; pass `key` to `@cached` with the values that " *
+        "determine the array" maxlog = 1 _id = Symbol(:slowkey_, kc.cachename, :_, kc.argname)
 end
 
 function identityentry(x)

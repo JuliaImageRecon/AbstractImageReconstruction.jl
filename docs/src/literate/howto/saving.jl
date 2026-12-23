@@ -24,6 +24,11 @@ savePlan(stdout, plan, Radon())
 clear!(plan)
 savePlan(stdout, plan, Radon())
 
+# A package can prepare such templates for its users. Keywords of `setAll!` and `reconstruct` reach the properties of
+# all parameters that are plans in the template. A parameter that is only the default of its property is not part of
+# the plan, and its properties are not found. So set a `RecoPlan` of every parameter whose properties users should reach
+# by keyword, also if it is the default.
+
 # `loadPlan` takes the file and the modality. Types are looked up in the registered modules and their submodules and
 # in Julia's `Base`, functions in the registered modules only. No code is loaded from a file, and loading calls no
 # function or constructor of other modules:

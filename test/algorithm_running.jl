@@ -1,4 +1,4 @@
-# Running algorithms: turns, order, errors, nesting. Every test that could deadlock waits with a timeout.
+# Running algorithms: one call at a time, errors, nesting. Every test that could deadlock waits with a timeout.
 
 # Records the order in which calls start. A call whose input has a gate waits for the gate inside its run.
 @reconstruction struct RunGatedAlgo <: AbstractTestBase
@@ -41,8 +41,8 @@ function start_blocked(algo::RunGatedAlgo, id = 1)
   return task, gate
 end
 
-# Queue a call behind the running one; `settle` lets it take its ticket before the next call arrives
-function queue_call(f)
+# Start a call that waits for the running one
+function waiting_call(f)
   task = @async f()
   settle()
   return task
@@ -62,8 +62,7 @@ end
     waiter = @async wait(algo)
     settle()
     @test !istaskdone(waiter)
-    # A queued call also keeps the algorithm busy
-    t2 = queue_call(() -> reconstruct(algo, 2))
+    t2 = waiting_call(() -> reconstruct(algo, 2))
     @test !isready(algo)
     notify(gate)
     @test wait_until(() -> istaskdone(waiter))
@@ -98,34 +97,34 @@ end
     @test wait_until(() -> istaskdone(t1))
   end
 
-  @testset "First in, first out" begin
+  @testset "Waiting calls run one after another" begin
     algo = RunGatedAlgo()
     t1, gate = start_blocked(algo)
-    tasks = [queue_call(() -> reconstruct(algo, i)) for i in 2:8]
+    tasks = [waiting_call(() -> reconstruct(algo, i)) for i in 2:8]
     @test started(algo) == [1]
     @test !any(istaskdone, tasks)
     notify(gate)
     @test timedwait(() -> all(istaskdone, tasks), 10.0) === :ok
-    @test started(algo) == collect(1:8)
+    @test sort(started(algo)) == collect(1:8)
     @test [fetch(t) for t in tasks] == collect(2:8)
     @test isready(algo)
   end
 
-  @testset "A throwing call passes the turn on" begin
+  @testset "A throwing call frees the algorithm" begin
     algo = RunGatedAlgo()
     err = RunTestError(1)
     gate = Base.Event()
     algo.gates[err] = gate
     t1 = @async reconstruct(algo, err)
     @test wait_until(() -> err in started(algo))
-    t2 = queue_call(() -> reconstruct(algo, 2))
-    t3 = queue_call(() -> reconstruct(algo, 3))
+    t2 = waiting_call(() -> reconstruct(algo, 2))
+    t3 = waiting_call(() -> reconstruct(algo, 3))
     notify(gate)
     @test timedwait(() -> istaskdone(t2) && istaskdone(t3), 10.0) === :ok
     @test task_exception(t1) == err
     @test fetch(t2) == 2
     @test fetch(t3) == 3
-    @test started(algo) == [err, 2, 3]
+    @test Set(started(algo)) == Set([err, 2, 3])
     @test isready(algo)
 
     # Sequential calls after an error
@@ -135,15 +134,14 @@ end
     @test result == 4
   end
 
-  @testset "An interrupted waiting call passes the turn on" begin
+  @testset "Interrupted waiting calls do not run" begin
     algo = RunGatedAlgo()
     t1, gate = start_blocked(algo)
-    t2 = queue_call(() -> reconstruct(algo, 2))
-    t3 = queue_call(() -> reconstruct(algo, 3))
-    t4 = queue_call(() -> reconstruct(algo, 4))
-    t5 = queue_call(() -> reconstruct(algo, 5))
+    t2 = waiting_call(() -> reconstruct(algo, 2))
+    t3 = waiting_call(() -> reconstruct(algo, 3))
+    t4 = waiting_call(() -> reconstruct(algo, 4))
+    t5 = waiting_call(() -> reconstruct(algo, 5))
 
-    # Interrupt the next waiting call and one further back
     schedule(t2, InterruptException(); error = true)
     schedule(t4, InterruptException(); error = true)
     @test wait_until(() -> istaskdone(t2) && istaskdone(t4))
@@ -155,19 +153,19 @@ end
     @test timedwait(() -> istaskdone(t3) && istaskdone(t5), 10.0) === :ok
     @test fetch(t3) == 3
     @test fetch(t5) == 5
-    @test started(algo) == [1, 3, 5]
+    @test sort(started(algo)) == [1, 3, 5]
     @test isready(algo)
 
-    # The queue keeps working
+    # The algorithm keeps working
     status, result = run_with_timeout(() -> reconstruct(algo, 6))
     @test status === :ok
     @test result == 6
   end
 
-  @testset "An interrupted waiting call at the end of the queue" begin
+  @testset "An interrupted call that is the only waiting one" begin
     algo = RunGatedAlgo()
     t1, gate = start_blocked(algo)
-    t2 = queue_call(() -> reconstruct(algo, 2))
+    t2 = waiting_call(() -> reconstruct(algo, 2))
     schedule(t2, InterruptException(); error = true)
     @test wait_until(() -> istaskdone(t2))
     notify(gate)
@@ -184,18 +182,18 @@ end
     @test lock(() -> :value, algo) == :value
     @test isready(algo)
 
-    # lock waits for its turn in the same queue
+    # lock waits like a call
     t1, gate = start_blocked(algo)
-    lock_task = queue_call(() -> lock(algo) do
+    lock_task = waiting_call(() -> lock(algo) do
       lock(() -> push!(algo.started, :lock), algo.loglock)
       return :locked
     end)
-    t3 = queue_call(() -> reconstruct(algo, 3))
+    t3 = waiting_call(() -> reconstruct(algo, 3))
     @test started(algo) == [1]
     notify(gate)
     @test timedwait(() -> istaskdone(lock_task) && istaskdone(t3), 10.0) === :ok
     @test fetch(lock_task) == :locked
-    @test started(algo) == [1, :lock, 3]
+    @test Set(started(algo)) == Set([1, :lock, 3])
 
     # Calls wait while the lock is held
     release = Base.Event()
@@ -206,14 +204,14 @@ end
     end
     @test timedwait(() -> entered.set, 10.0) === :ok
     @test !isready(algo)
-    t4 = queue_call(() -> reconstruct(algo, 4))
+    t4 = waiting_call(() -> reconstruct(algo, 4))
     @test !istaskdone(t4)
     notify(release)
     @test wait_until(() -> istaskdone(t4))
     @test fetch(t4) == 4
     @test isready(algo)
 
-    # A throwing function passes the turn on
+    # A throwing function frees the algorithm
     @test_throws RunTestError lock(() -> throw(RunTestError(:lock)), algo)
     @test isready(algo)
     status, result = run_with_timeout(() -> reconstruct(algo, 5))
@@ -221,7 +219,7 @@ end
     @test result == 5
   end
 
-  @testset "Calling perform directly takes no turn" begin
+  @testset "Calling perform directly does not wait" begin
     algo = RunGatedAlgo()
     t1, gate = start_blocked(algo)
     status, result = run_with_timeout(() -> AIR.perform(algo, :direct); timeout = 5.0)
@@ -307,7 +305,7 @@ AIR.perform(algo::RunCycleAlgo, x) = algo.other === nothing ? x : reconstruct(al
     @test result == 70
   end
 
-  @testset "Nested calls take a turn of the inner algorithm" begin
+  @testset "Nested calls wait for the inner algorithm" begin
     inner = RunInnerAlgo()
     outer = RunOuterAlgo(inner = inner)
     spawning = RunSpawningOuterAlgo(inner = inner)
