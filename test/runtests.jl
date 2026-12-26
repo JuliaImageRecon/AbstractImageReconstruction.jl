@@ -118,6 +118,7 @@ end
   include("plan_links.jl")
   include("plan_paths.jl")
   include("plan_keywords.jl")
+  include("reco_forms.jl")
   # Each in a testset of its own, so that an error while loading one does not skip the others
   @testset "m4_testtypes.jl" begin include("m4_testtypes.jl") end
   @testset "plan_files.jl" begin include("plan_files.jl") end

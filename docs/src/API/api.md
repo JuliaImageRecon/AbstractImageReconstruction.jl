@@ -142,6 +142,19 @@ AbstractImageReconstruction.SavedPlan
 AbstractImageReconstruction.SavedValue
 ```
 
+## Forms
+
+```@docs
+AbstractImageReconstruction.FormEntry
+AbstractImageReconstruction.RecoForm
+AbstractImageReconstruction.getvalue
+AbstractImageReconstruction.setvalue!
+AbstractImageReconstruction.helptext
+AbstractImageReconstruction.settings
+AbstractImageReconstruction.apply!
+AbstractImageReconstruction.script
+```
+
 ## Miscellaneous
 
 ```@docs

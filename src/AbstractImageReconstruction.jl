@@ -18,6 +18,7 @@ include("StructTransforms.jl")
 include("Caching/Caching.jl")
 include("Modalities.jl")
 include("RecoPlans/RecoPlans.jl")
+include("RecoForms/RecoForms.jl")
 
 @compat public perform, initstate, withinternals, internals, algorithmtype, fielddefaults
 
