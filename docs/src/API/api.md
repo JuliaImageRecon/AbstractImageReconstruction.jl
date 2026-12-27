@@ -149,12 +149,13 @@ AbstractImageReconstruction.SavedValue
 ```@docs
 AbstractImageReconstruction.FormEntry
 AbstractImageReconstruction.RecoForm
+Base.copy(::RecoForm)
+AbstractImageReconstruction.saveForm
+AbstractImageReconstruction.loadForm
 AbstractImageReconstruction.getvalue
 AbstractImageReconstruction.setvalue!
-AbstractImageReconstruction.helptext
-AbstractImageReconstruction.settings
-AbstractImageReconstruction.apply!
-AbstractImageReconstruction.script
+AbstractImageReconstruction.isactive
+AbstractImageReconstruction.choice
 ```
 
 ## Miscellaneous

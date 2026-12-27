@@ -149,6 +149,12 @@ Save and load plans as TOML files of a modality:
 - Connect listeners to interactive applications for generic reconstruction UIs
 - See [Observing and Linking Properties](generated/howto/observing.md)
 
+#### Forms
+
+- Give users a short list of settings with texts, limits and choices, without the tree of the plan
+- Save and load forms with their plans, as a base for scripts and frontends
+- See [Forms](generated/howto/forms.md)
+
 #### Constructors and state
 
 Advanced construction patterns:

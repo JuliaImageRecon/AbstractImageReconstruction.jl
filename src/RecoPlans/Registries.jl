@@ -19,7 +19,8 @@ end
     reconstruct(m::AbstractModality, name::AbstractString, inputs...; cache = false, kwargs...)
 
 Load the plan `name` as [`RecoPlan(m, name)`](@ref RecoPlan(::AbstractPlanStyle, ::AbstractString)) does, set the
-keywords with [`setAll!`](@ref), build it and reconstruct the `inputs` with the algorithm.
+keywords with [`setAll!`](@ref), build it and reconstruct the `inputs` with the algorithm. If the file has a form, the
+keywords are the keys of the form, see [`RecoForm`](@ref).
 
 With `cache = true`, the registry of `m` keeps the plan as loaded, with its plan store, by its file and the
 modification time of the file. Each call works on a `copy` of the kept plan, which shares the plan store: results of
@@ -28,9 +29,16 @@ the next. A changed file is loaded again. [`emptycaches!(m)`](@ref emptycaches!(
 plans.
 """
 function reconstruct(style::AbstractPlanStyle, name::AbstractString, inputs...; cache::Bool = false, kwargs...)
-  plan = cache ? copy(keptplan(style, planfile(style, name))) : RecoPlan(style, name)
+  file = planfile(style, name)
+  plan = cache ? copy(keptplan(style, file)) : loadfile(file, style)
   isempty(kwargs) || setAll!(plan; kwargs...)
   return reconstruct(build(plan), inputs...)
+end
+
+# The form of a file if it has one, otherwise the plan
+function loadfile(file::AbstractString, style::AbstractPlanStyle)
+  dict = TOML.parsefile(file)
+  return haskey(dict, "form") ? loadform(dict, style) : loadplan(dict, style)
 end
 
 function keptplan(style::AbstractPlanStyle, file::AbstractString)
@@ -41,7 +49,7 @@ function keptplan(style::AbstractPlanStyle, file::AbstractString)
   kept(entry) = !isnothing(entry) && entry[1] == time
   entry = lock(() -> get(r.plans, key, nothing), r.lock)
   kept(entry) && return entry[2]
-  plan = loadPlan(file, style)
+  plan = loadfile(file, style)
   return lock(r.lock) do
     # Another task may have loaded the same file meanwhile: keep the first plan, so that the calls share its store
     entry = get(r.plans, key, nothing)
@@ -116,22 +124,23 @@ end
     testplans(m::AbstractModality)
 
 Load every plan of the registry of `m`, save it, load it again and compare the saved files and the types of the
-values. Return `true`, or throw an `ArgumentError` that names the plan and the problem. For the tests of packages:
+values. Forms are saved and loaded with their plans. Return `true`, or throw an `ArgumentError` that names the plan and the problem. For the tests of packages:
 `@test testplans(Radon())`.
 """
 function testplans(style::AbstractPlanStyle)
   for name in plannames(style)
     file = planfile(style, name)
     fail(message) = ArgumentError("plan `$name` of $(modalityname(modality(style))) ($file): $message")
+    save(io, x) = x isa RecoForm ? saveForm(io, x, style) : savePlan(io, x, style)
     plan = try
-      loadPlan(file, style)
+      loadfile(file, style)
     catch err
       throw(fail("loading failed: " * sprint(showerror, err)))
     end
     first, again, second = try
-      text = sprint(io -> savePlan(io, plan, style))
-      again = loadPlan(IOBuffer(text), style)
-      text, again, sprint(io -> savePlan(io, again, style))
+      text = sprint(save, plan)
+      again = plan isa RecoForm ? loadForm(IOBuffer(text), style) : loadPlan(IOBuffer(text), style)
+      text, again, sprint(save, again)
     catch err
       throw(fail("saving and loading again failed: " * sprint(showerror, err)))
     end

@@ -40,6 +40,7 @@ makedocs(
             "Saving and Loading Plans" => "generated/howto/saving.md",
             "Constructors and State" => "generated/howto/constructors.md",
             "Setting Properties" => "generated/howto/setting.md",
+            "Forms" => "generated/howto/forms.md",
             "Observing and Linking Properties" => "generated/howto/observing.md",
             "Multi-Threading" => "generated/howto/multi_threading.md",
             "Parameter Sweeps" => "generated/howto/sweeps.md",

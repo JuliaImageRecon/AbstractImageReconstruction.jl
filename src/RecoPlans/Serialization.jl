@@ -6,7 +6,7 @@ export savePlan, loadPlan
 # Version of the syntax of plan files of AbstractImageReconstruction
 const SYNTAX = 1
 
-const FILE_KEYS = ("modality", "version", "syntax", "caches", "plan")
+const FILE_KEYS = ("modality", "version", "syntax", "caches", "plan", "form")
 
 const TomlTable = Dict{String, Any}
 
@@ -836,10 +836,11 @@ function savePlan(file::AbstractString, plan::RecoPlan, style::AbstractPlanStyle
   return nothing
 end
 function savePlan(io::IO, plan::RecoPlan, style::AbstractPlanStyle = planmodality(plan))
-  # Sorted so that the header comes first, then the values of each table, `_type` first
-  TOML.print(io, plantable(plan, style); sorted = true, by = k -> (!(k in ("modality", "_type")), k))
+  printtable(io, plantable(plan, style))
   return nothing
 end
+# Sorted so that the header comes first, then the values of each table, `_type` first
+printtable(io::IO, table) = TOML.print(io, table; sorted = true, by = k -> (!(k in ("modality", "_type")), k))
 
 """
     loadPlan(file::Union{AbstractString, IO}, style::AbstractPlanStyle)
@@ -905,9 +906,12 @@ function loadplan(dict::AbstractDict, style::AbstractPlanStyle)
       cachesize!(plan, Symbol(name), n)
     end
   end
-  if !isempty(ctx.recovered)
-    @warn "Recovered a plan of version $(something(version, "unknown")) of the modality " *
-          "$(modalityname(ctx.modality)):\n" * join(map(r -> "  " * r, ctx.recovered), "\n")
-  end
+  warnrecovered(ctx)
   return plan
+end
+
+function warnrecovered(ctx::PlanContext)
+  isempty(ctx.recovered) && return nothing
+  @warn "Recovered a plan of version $(something(ctx.version, "unknown")) of the modality " *
+        "$(modalityname(ctx.modality)):\n" * join(map(r -> "  " * r, ctx.recovered), "\n")
 end
