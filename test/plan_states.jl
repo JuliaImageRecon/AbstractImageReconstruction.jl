@@ -115,15 +115,53 @@
     # A required property without a value
     plan = RecoPlan(PtFilter)
     err = caught(() -> build(plan))
-    @test err isa PlanError
+    @test err isa PlanErrors
     @test occursin("angles", errtext(err))
 
-    # In a subplan the path names the subplan
+    # In a subplan the path starts at the root
     outer = RecoPlan(PtPair; first = RecoPlan(PtSolver), second = RecoPlan(PtFilter))
     err = caught(() -> build(outer))
-    @test err isa PlanError
-    @test occursin("second", string(err.path))
-    @test occursin("angles", errtext(err))
+    @test err isa PlanErrors
+    @test only(err.errors).path == "second.angles"
+  end
+
+  @testset "Collected errors" begin
+    # A single failed check throws its own exception, several a ValidationError with the fields
+    @test caught(() -> PtChecked(size = (0, 1))) isa AssertionError
+    @test caught(() -> PtChecked(fov = (1, 1), spacing = (1, 1))) isa ArgumentError
+    err = caught(() -> PtChecked(size = (0, 1), fov = (1,)))
+    @test err isa AIR.ValidationError
+    @test first.(err.failures) == [[:size], [:fov]]
+    @test occursin("`fov`: fov needs a length per axis", errtext(err))
+    # Other exceptions of a check are thrown, but not if they can follow from a failed one
+    @test caught(() -> PtChecked(size = nothing)) isa MethodError
+    err = caught(() -> PtChecked(size = (0, 1), fov = 1:0, spacing = 1))
+    @test length(err.failures) == 3
+
+    # All errors of the tree with their paths; no algorithm is constructed
+    checked() = RecoPlan(PtChecked; size = (0, 1), fov = (1, 1), spacing = (1, 1))
+    plan = RecoPlan(PtCheckedAlgo; steps = [RecoPlan(PtCustomChecked; iterations = 0), RecoPlan(PtCustomChecked)],
+                    inner = RecoPlan(PtCheckedAlgo; required = 1), grid = checked())
+    PT_STATES[] = 0
+    err = caught(() -> build(plan))
+    @test err isa PlanErrors
+    @test [e.path for e in err.errors] == ["steps[1].iterations", "grid.size", "grid", "required"]
+    @test err.errors[3].names == ["grid.fov", "grid.spacing"]
+    @test PT_STATES[] == 0
+    @test occursin("4 errors", errtext(err)) && occursin("`grid.size`: size must be positive", errtext(err))
+
+    # A single failed check has the path of its field too
+    plan = RecoPlan(PtChecked; size = (0, 1))
+    @test only(caught(() -> build(plan)).errors).path == "size"
+    @test only(caught(() -> build(RecoPlan(PtCustomChecked; iterations = 0))).errors).path == "iterations"
+    plan.size = (1, 1)
+    @test build(plan) isa PtChecked
+
+    # All wrong keywords
+    plan = pt_plan()
+    err = caught(() -> setAll!(plan; scale = "x", iterations = "y", numAverages = 3))
+    @test [e.path for e in err.errors] == ["scale", "solver.iterations"]
+    @test plan.pre.numAverages == 1
   end
 
   @testset "clear!" begin

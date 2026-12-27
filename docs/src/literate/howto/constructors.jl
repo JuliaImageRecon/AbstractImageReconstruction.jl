@@ -35,6 +35,28 @@ catch e
   e
 end
 
+# All failed checks are reported, not only the first one. `build` collects them over the whole plan, together with the
+# required properties without value, and throws `PlanErrors`. Its field `errors` holds one `PlanError` per error with
+# the path of the property, so that a frontend can show each message at the input it belongs to:
+
+@parameter struct GridParameters <: AbstractImageReconstructionParameters
+  shape::Tuple{Int, Int}
+  fov::Any = nothing
+  spacing::Any = nothing
+
+  @validate begin
+    @assert all(>(0), shape) "shape must be positive"
+    @assert isnothing(fov) || isnothing(spacing) "give either fov or spacing, not both"
+  end
+end
+
+plan = RecoPlan(GridParameters; shape = (0, 8), fov = (1, 1), spacing = (1, 1))
+try
+  build(plan)
+catch e
+  showerror(stdout, e)
+end
+
 # ## Holding state
 
 # Data that an algorithm derives from its steps and settings, such as an operator or a normalization, is held in a

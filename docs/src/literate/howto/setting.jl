@@ -70,7 +70,7 @@ end
 # keywords can serve several plans:
 setAll!(plan; iteration = 3)
 # A value that fits none of the properties of its name is an error. All keywords are checked before the first one is
-# set, so on an error nothing changes:
+# set and all errors are thrown together as `PlanErrors`, so on an error nothing changes:
 try
   setAll!(plan; iterations = "many", solver = FISTA)
 catch err

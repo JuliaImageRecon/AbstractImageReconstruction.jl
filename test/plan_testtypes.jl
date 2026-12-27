@@ -106,3 +106,30 @@ end
 @parameter struct PtHolder <: AbstractTestParameters
   first::Any = nothing
 end
+
+# Types for collected errors
+@parameter struct PtChecked <: AbstractTestParameters
+  size::Any = (1, 1)
+  fov::Any = nothing
+  spacing::Any = nothing
+  @validate begin
+    @assert all(>(0), size) "size must be positive"
+    isnothing(fov) || isnothing(spacing) || throw(ArgumentError("give either fov or spacing"))
+    n = length(size)
+    @assert isnothing(fov) || length(fov) == n "fov needs a length per axis"
+  end
+end
+@parameter struct PtCustomChecked <: AbstractTestParameters
+  iterations::Int = 1
+end
+AbstractImageReconstruction.validate!(p::PtCustomChecked) =
+  p.iterations > 0 ? p : throw(PlanError("iterations", "must be positive"))
+const PT_STATES = Ref(0)
+@reconstruction struct PtCheckedAlgo <: AbstractTestBase
+  steps::Vector{Any} = []
+  inner::Any = nothing
+  grid::Any = nothing
+  required::Int
+  @state count::Int
+end
+AbstractImageReconstruction.initstate(::Type{<:PtCheckedAlgo}, fields) = (; count = PT_STATES[] += 1)

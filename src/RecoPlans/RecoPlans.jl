@@ -73,8 +73,7 @@ emptyplan(::Type{T}) where {T<:PlanTarget} = RecoPlan{Base.typename(T).wrapper}(
 
 Construct a plan of type `T` and set its own properties with the given keywords, with the rules of
 [`setAll!`](@ref). Unlike `setAll!`, keywords do not reach properties of the same name deeper in the tree. All
-properties start missing, so a `NamedTuple` is a value if the type of the property takes one, and a `PlanError`
-otherwise.
+properties start missing, so a `NamedTuple` is a value if the type of the property takes one, and an error otherwise.
 """
 function RecoPlan(::Type{T}; kwargs...) where {T<:PlanTarget}
   plan = emptyplan(T)
@@ -491,38 +490,76 @@ export build
     build(plan::RecoPlan{T}) where {T}
 
 Recursively build a plan from a `RecoPlan` by converting all properties to their actual values using keyword argument
-constructors. Missing properties are left out, so that the constructor uses its defaults. An error of a constructor is
-thrown as a [`PlanError`](@ref) with the path of the plan and its required properties without value.
+constructors. Missing properties are left out, so that the constructor uses its defaults.
+
+All errors of the plan are collected and thrown as [`PlanErrors`](@ref): required properties without value, failed
+checks of `@validate` blocks and other errors of constructors, each with its path. A plan with an error in one of its
+subplans is not constructed, and after the first error no algorithm is, because its state can be expensive to compute.
 
 The values are constructed in [`withcaches`](@ref) with the cache store of the root plan: all algorithms built from the
 plan and from its copies share their `:shared` caches, see [`@cached`](@ref).
 """
-build(plan::RecoPlan{T}) where {T<:PlanTarget} = withcaches(() -> construct(plan), cachestore(plan))
+function build(plan::RecoPlan{T}) where {T<:PlanTarget}
+  errors = PlanError[]
+  value = withcaches(() -> construct(plan, errors), cachestore(plan))
+  isempty(errors) || throw(PlanErrors(errors))
+  return value
+end
 build(plans::AbstractArray{<:RecoPlan}) = map(build, plans)
 
-# Construct the value of a plan and its nested plans
-function construct(plan::RecoPlan{T}) where {T<:PlanTarget}
+# Construct the value of a plan and its nested plans, or add to `errors` and return `nothing`
+function construct(plan::RecoPlan{T}, errors::Vector{PlanError}) where {T<:PlanTarget}
   fields = Dict{Symbol, Any}()
+  complete = true
   for name in propertynames(plan)
     value = properties(plan)[name].value
     # Recursively construct nested plans
     if value isa RecoPlan
-      value = construct(value)
+      value = construct(value, errors)
+      complete &= !isnothing(value)
     elseif containsplans(value)
-      value = map(x -> x isa RecoPlan ? construct(x) : x, value)
+      failed = Ref(false)
+      value = map(value) do x
+        x isa RecoPlan || return x
+        x = construct(x, errors)
+        failed[] |= isnothing(x)
+        return x
+      end
+      complete &= !failed[]
     end
     # Remove missing values
     ismissing(value) || (fields[name] = value)
   end
-  try
-    return T(; fields...)
-  catch err
-    err isa PlanError && rethrow()
-    required = requiredmissing(plan)
-    cause = isempty(required) ? err :
-      "required properties without value: " * join(map(n -> "`$n`", required), ", ") * " ($(sprint(showerror, err)))"
-    throw(PlanError(pathto(plan), cause, String.(required)))
+  for name in requiredmissing(plan)
+    push!(errors, PlanError(pathto(plan, name), "the required property has no value"))
+    complete = false
   end
+  complete || return nothing
+  T <: AbstractImageReconstructionAlgorithm && !isempty(errors) && return nothing
+  try
+    return with(() -> T(; fields...), BUILDING => T)
+  catch err
+    err isa InterruptException && rethrow()
+    append!(errors, builderrors(plan, err))
+    # Thrown here, the errors of the root plan keep the stack trace of the exception
+    isnothing(parent(plan)) && throw(PlanErrors(errors))
+    return nothing
+  end
+end
+
+# The errors for an exception of the constructor of a plan
+function builderrors(plan::RecoPlan{T}, err) where {T}
+  if err isa ValidationError && T <: err.type
+    return map(err.failures) do (fields, cause)
+      paths = String[pathto(plan, name) for name in fields]
+      return length(paths) == 1 ? PlanError(only(paths), cause) : PlanError(pathto(plan), cause, paths)
+    end
+  elseif err isa PlanError && Symbol(first(split(err.path, r"[.\[]"))) in propertynames(plan)
+    # Thrown by `validate!` with the name of a field
+    prefix = isnothing(parent(plan)) ? "" : pathto(plan) * "."
+    return [PlanError(prefix * err.path, err.cause, err.names)]
+  end
+  return [PlanError(pathto(plan), err)]
 end
 
 # The store of a plan is the store of its root plan

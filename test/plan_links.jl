@@ -157,7 +157,7 @@
       @test isempty(seen)
       # Also through setpath!, keywords and a replaced subtree
       @test caught(() -> setpath!(plan, "pre.frames", collect(1:4))) isa PlanError
-      @test caught(() -> setAll!(plan; frames = collect(1:4))) isa PlanError
+      @test caught(() -> setAll!(plan; frames = collect(1:4))) isa PlanErrors
       @test caught(() -> plan.pre = RecoPlan(PtPre; frames = collect(1:4))) isa PlanError
       @test plan.pre.frames == collect(1:3)
       @test plan.scale == 3.0
@@ -353,7 +353,7 @@
     @test ismissing(other.first)
     @test AbstractTrees.parent(two.first) === two
     @test caught(() -> two.second = two.first) isa PlanError
-    @test caught(() -> setAll!(other; first = two.first)) isa PlanError
+    @test caught(() -> setAll!(other; first = two.first)) isa PlanErrors
     other.first = copy(two.first)
     @test AbstractTrees.parent(other.first) === other
   end

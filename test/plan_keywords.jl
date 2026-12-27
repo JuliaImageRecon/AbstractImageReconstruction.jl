@@ -123,7 +123,7 @@
     # For a missing property whose type does not accept a NamedTuple, an error
     plan = RecoPlan(PtAlgo)
     err = caught(() -> setAll!(plan; pre = (; frames = [1])))
-    @test err isa PlanError
+    @test err isa PlanErrors
     @test occursin("pre", errtext(err))
     @test ismissing(plan.pre)
   end
@@ -156,12 +156,12 @@
     plan = pt_twostep()
     before = snapshot(plan)
     err = caught(() -> setAll!(plan; iterations = "many"))
-    @test err isa PlanError
+    @test err isa PlanErrors
     @test occursin("iterations", errtext(err))
     @test isequal(snapshot(plan), before)
 
     err = caught(() -> setAll!(plan; second = (; scale = "x")))
-    @test err isa PlanError
+    @test err isa PlanErrors
     @test occursin("scale", errtext(err))
     @test isequal(snapshot(plan), before)
 
@@ -185,7 +185,7 @@
                    (; iterations = "x", scale = 9.0),
                    (; first = pt_plan(iterations = 1), second = (; reg = "x")),
                    (; numAverages = 3, second = (; pre = (; numAverages = "x"))))
-      @test caught(() -> setAll!(plan; kwargs...)) isa PlanError
+      @test caught(() -> setAll!(plan; kwargs...)) isa PlanErrors
       @test isequal(snapshot(plan), before)
       @test plan.first === old_first
     end
@@ -208,7 +208,7 @@
     @test plan.second.solver.iterations == 3
     before = snapshot(plan)
     @test_logs (:warn, r"`iteration` is skipped") setAll!(plan, Dict("iteration" => 1))
-    @test caught(() -> setAll!(plan, Dict(:scale => 1.0, :iterations => "x"))) isa PlanError
+    @test caught(() -> setAll!(plan, Dict(:scale => 1.0, :iterations => "x"))) isa PlanErrors
     @test isequal(snapshot(plan), before)
   end
 
@@ -245,13 +245,13 @@
     @test plan.pre.frames == [1, 2]
 
     # A nested NamedTuple for a subplan that is not given
-    @test caught(() -> RecoPlan(PtAlgo; pre = (; frames = [1]))) isa PlanError
+    @test caught(() -> RecoPlan(PtAlgo; pre = (; frames = [1]))) isa PlanErrors
 
     # A name that is not a property of the plan
     err = caught(() -> RecoPlan(PtAlgo; iterations = 3))
-    @test err isa PlanError
+    @test err isa PlanErrors
     @test occursin("iterations", errtext(err))
-    @test caught(() -> RecoPlan(PtAlgo; scale = "x")) isa PlanError
+    @test caught(() -> RecoPlan(PtAlgo; scale = "x")) isa PlanErrors
   end
 end
 
@@ -261,13 +261,13 @@ end
     plan = pt_twostep()
     v = plan.first.pre
     err = caught(() -> setAll!(plan.second; pre = v))
-    @test err isa PlanError
+    @test err isa PlanErrors
     @test occursin("copy", errtext(err))
     @test plan.first.pre === v
     @test plan.second.pre !== v
     @test pathto(v) == "first.pre"
     err = caught(() -> setAll!(plan; second = (; pre = v)))
-    @test err isa PlanError
+    @test err isa PlanErrors
     @test occursin("copy", errtext(err))
     @test plan.first.pre !== plan.second.pre
     @test pathto(v) == "first.pre"
@@ -280,7 +280,7 @@ end
   @testset "An ancestor as a value" begin
     plan = RecoPlan(PtTwoStep; first = RecoPlan(PtTwoStep), second = RecoPlan(PtTwoStep))
     err = caught(() -> setAll!(plan.first; second = plan))
-    @test err isa PlanError
+    @test err isa PlanErrors
     err = caught(() -> plan.first.second = plan)
     @test err isa PlanError
     @test ismissing(plan.first.second)
@@ -297,14 +297,14 @@ end
 
     s = RecoPlan(PtSolver)
     err = caught(() -> RecoPlan(PtTwoStep; first = s, second = s))
-    @test err isa PlanError
+    @test err isa PlanErrors
     @test occursin("copy", errtext(err))
     @test isnothing(AbstractTrees.parent(s))
 
     s = RecoPlan(PtSolver)
     plan = RecoPlan(PtTwoStep)
     err = caught(() -> setAll!(plan; first = s, second = s))
-    @test err isa PlanError
+    @test err isa PlanErrors
     @test occursin("copy", errtext(err))
     @test ismissing(plan.first) && ismissing(plan.second)
     @test isnothing(AbstractTrees.parent(s))

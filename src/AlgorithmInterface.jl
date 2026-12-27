@@ -298,8 +298,68 @@ function AbstractImageReconstruction.validate!(p::MyParams)
 end
 ```
 The `@validate` block of the macros generates this method. By default, it does nothing and returns its argument.
+
+[`build`](@ref) reports an exception with the path of the parameter. To report it at a field, throw a
+[`PlanError`](@ref) with the name of the field as path: `throw(PlanError("iterations", "must be positive"))`.
 """
 validate!(param::AbstractImageReconstructionParameters) = param
 validate!(algo::AbstractImageReconstructionAlgorithm) = algo
+
+"""
+    ValidationError <: Exception
+
+Several failed checks of the `@validate` block of a parameter or an algorithm. A single failed check throws its own
+exception.
+
+# Fields
+
+- `type::Type`: the parameter or algorithm
+- `failures::Vector{Pair{Vector{Symbol}, Exception}}`: for every failed check the fields in its condition and its
+  exception
+"""
+struct ValidationError <: Exception
+  type::Type
+  failures::Vector{Pair{Vector{Symbol}, Exception}}
+end
+
+# The text of an exception in a list of errors
+causetext(cause) = string(cause)
+causetext(cause::Exception) = sprint(showerror, cause)
+causetext(cause::Union{AssertionError, ArgumentError}) = cause.msg
+
+function Base.showerror(io::IO, err::ValidationError)
+  print(io, "ValidationError: ", length(err.failures), " failed checks of ", nameof(err.type))
+  for (fields, cause) in err.failures
+    print(io, "\n  ")
+    isempty(fields) || print(io, join(map(f -> "`$f`", fields), ", "), ": ")
+    print(io, causetext(cause))
+  end
+end
+
+# The type that `build` constructs. For it, a single failed check is a `ValidationError` too, which has the fields.
+const BUILDING = ScopedValue{Type}(Any)
+
+# Run the `@validate` block of `T`, the function `checks` of the vector for the failed checks
+function runchecks(checks, ::Type{T}) where {T}
+  failures = Pair{Vector{Symbol}, Exception}[]
+  try
+    checks(failures)
+  catch err
+    failedcheck!(failures, Symbol[], err)
+  end
+  isempty(failures) && return nothing
+  length(failures) == 1 && !(BUILDING[] <: T) && throw(last(only(failures)))
+  throw(ValidationError(T, failures))
+end
+
+# Keep the exception of a check. Other exceptions than those of failed checks can follow from an earlier failure.
+function failedcheck!(failures, fields::Vector{Symbol}, err)
+  if err isa Union{AssertionError, ArgumentError}
+    push!(failures, fields => err)
+  elseif isempty(failures) || err isa InterruptException
+    rethrow()
+  end
+  return nothing
+end
 
 include("Macros.jl")

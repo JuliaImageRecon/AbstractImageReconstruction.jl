@@ -200,15 +200,43 @@ function _build_struct_definition(spec::StructSpec, extra_fields = Any[])
   return :($Base.@__doc__ $struct_def)
 end
 
+# The `@validate` block with every check at its top level in its own `try`, so that all failed checks are collected
+function _build_checks(spec::StructSpec)
+  failures, err = gensym(:failures), gensym(:err)
+  names = Symbol[field.name for field in spec.fields]
+  body = spec.validate_body
+  statements = map(Meta.isexpr(body, :block) ? body.args : Any[body]) do ex
+    condition = checkcondition(ex)
+    isnothing(condition) && return ex
+    fields = filter(name -> mentions(something(condition), name), names)
+    return :(try
+      $ex
+    catch $err
+      $failedcheck!($failures, $fields, $err)
+    end)
+  end
+  return :($runchecks($(Expr(:->, failures, Expr(:block, statements...))), $(spec.name)))
+end
+
+# The condition of `@assert condition ...`, `condition || ...` and `condition && ...`, otherwise `nothing`
+function checkcondition(ex)
+  Meta.isexpr(ex, :macrocall) && ex.args[1] == Symbol("@assert") && return Some(ex.args[3])
+  Meta.isexpr(ex, (:||, :&&)) || return nothing
+  # `a || b || throw(...)` is `a || (b || throw(...))`
+  rest = checkcondition(ex.args[2])
+  return Some(isnothing(rest) ? ex.args[1] : Expr(:tuple, ex.args[1], something(rest)))
+end
+
+mentions(ex, name::Symbol) = ex === name || (ex isa Expr && any(arg -> mentions(arg, name), ex.args))
+
 function _build_validation_method(spec::StructSpec)
   isnothing(spec.validate_body) && return :()
-  validate_block = spec.validate_body
   # Pre-bind fields: field = params.field
   prelude = [:($(field.name) = params.$(field.name)) for field in spec.fields]
   return :(
     function $AbstractImageReconstruction.validate!(params::$(spec.name))
       $(prelude...)
-      $(validate_block.args...)
+      $(_build_checks(spec))
       return params
     end
   )
@@ -224,7 +252,7 @@ function _build_kwarg_constructor(spec::StructSpec; prevalidate::Bool = false)
   names = [field.name for field in fields]
   if prevalidate && !isnothing(spec.validate_body)
     bindings = Expr(:block, (:($name = $name) for name in names)...)
-    before, after = Expr(:let, bindings, spec.validate_body), :()
+    before, after = Expr(:let, bindings, _build_checks(spec)), :()
   else
     before, after = :(), :($AbstractImageReconstruction.validate!(_value))
   end

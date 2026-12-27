@@ -139,7 +139,7 @@ Save and load plans as TOML files of a modality:
 #### Setting properties
 
 - Set properties by name, by path (`setpath!`) and with keywords (`setAll!`), flat or nested
-- Errors are `PlanError`s with the path of the property
+- Errors are `PlanError`s with the path of the property; `setAll!` and `build` collect all errors of a plan
 - See [Setting Properties](generated/howto/setting.md)
 
 #### Observing and linking properties

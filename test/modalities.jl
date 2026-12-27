@@ -53,7 +53,7 @@ m4opcalls(f) = (before = M4_OPCALLS[]; f(); M4_OPCALLS[] - before)
     # Errors of keywords
     plan = @test_logs (:warn, r"`iteratoins` is skipped.*`iterations`") RecoPlan(M4Mod(), "direct"; iteratoins = 9)
     @test isequal(plan.solver.iterations, RecoPlan(M4Mod(), "direct").solver.iterations)
-    @test caught(() -> RecoPlan(M4Mod(), "direct"; scale = "high")) isa PlanError
+    @test caught(() -> RecoPlan(M4Mod(), "direct"; scale = "high")) isa PlanErrors
   end
 
   @testset "Order of paths" begin
@@ -163,7 +163,7 @@ m4opcalls(f) = (before = M4_OPCALLS[]; f(); M4_OPCALLS[] - before)
     @test m4opcalls(() -> @test reconstruct(M4Mod(), "kept", 1.0; cache = true) == 8.0) == 1
     @test m4opcalls(() -> reconstruct(M4Mod(), "kept", 1.0; cache = true)) == 0
     # Errors of keywords leave the kept plan unchanged
-    @test caught(() -> reconstruct(M4Mod(), "kept", 1.0; cache = true, scale = "high")) isa PlanError
+    @test caught(() -> reconstruct(M4Mod(), "kept", 1.0; cache = true, scale = "high")) isa PlanErrors
     @test reconstruct(M4Mod(), "kept", 1.0; cache = true) == 8.0
     # Several tasks share the kept plan
     results = fetch.([Threads.@spawn reconstruct(M4Mod(), "kept", Float64(i); cache = true) for i in 1:4])

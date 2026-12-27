@@ -331,7 +331,7 @@ AIR.initstate(::Type{<:ConValidated}, fields::NamedTuple) = (CON_VALIDATED_STATE
   @testset "Validation runs before initstate" begin
     CON_VALIDATED_STATE[] = 0
     @test_throws ArgumentError ConValidated(n = -1)
-    @test_throws PlanError build(RecoPlan(ConValidated; n = -1))
+    @test_throws PlanErrors build(RecoPlan(ConValidated; n = -1))
     @test CON_VALIDATED_STATE[] == 0
     @test ConValidated(n = 2).m == 2
     @test CON_VALIDATED_STATE[] == 1

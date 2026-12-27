@@ -15,6 +15,7 @@ AbstractImageReconstruction.@reconstruction
 AbstractImageReconstruction.@parameter
 AbstractImageReconstruction.@chain
 AbstractImageReconstruction.validate!
+AbstractImageReconstruction.ValidationError
 ```
 
 ### State
@@ -76,6 +77,7 @@ Base.ismissing(::RecoPlan, ::Symbol)
 AbstractImageReconstruction.isderived
 Base.copy(::RecoPlan)
 AbstractImageReconstruction.PlanError
+AbstractImageReconstruction.PlanErrors
 AbstractImageReconstruction.fielddoc
 AbstractImageReconstruction.fielddefaults
 ```

@@ -1,4 +1,4 @@
-export PlanError
+export PlanError, PlanErrors
 """
     PlanError <: Exception
 
@@ -9,10 +9,11 @@ one. A frontend can show it at the input of the property.
 
 - `path::String`: path of the property from the root plan, as [`pathto`](@ref) gives it. For an invalid path or
   keyword, the path up to and including the first part that does not exist. For an error in building, the path of the
-  plan that failed.
+  plan that failed, or of the property if the error concerns only one.
 - `cause`: the exception that caused the error, or a message.
 - `names::Vector{String}`: the names involved, depending on the error: the names available where a path or keyword
-  does not exist (similar names first), the paths of the sources of a link, or the required properties without value.
+  does not exist (similar names first), the paths of the sources of a link, or the paths of the properties that a failed
+  check in building involves.
 """
 struct PlanError <: Exception
   path::String
@@ -26,11 +27,33 @@ function Base.showerror(io::IO, err::PlanError)
   isempty(err.path) || print(io, " at `", err.path, "`")
   print(io, ": ")
   if err.cause isa Exception
-    if !isempty(err.names)
-      print(io, "(involving ", join(map(n -> "`$n`", err.names), ", "), ") ")
-    end
+    print(io, involvedtext(err))
     showerror(io, err.cause)
   else
     print(io, err.cause)
+  end
+end
+involvedtext(err::PlanError) =
+  isempty(err.names) ? "" : "(involving " * join(map(n -> "`$n`", err.names), ", ") * ") "
+
+"""
+    PlanErrors <: Exception
+
+All errors found in building a [`RecoPlan`](@ref) with [`build`](@ref) or in setting its properties with
+[`setAll!`](@ref), as [`PlanError`](@ref)s in the field `errors`. A frontend can show each one at the input of its
+property.
+"""
+struct PlanErrors <: Exception
+  errors::Vector{PlanError}
+end
+
+function Base.showerror(io::IO, err::PlanErrors)
+  length(err.errors) == 1 && return showerror(io, only(err.errors))
+  print(io, "PlanErrors: ", length(err.errors), " errors in the plan")
+  for e in err.errors
+    print(io, "\n  ")
+    isempty(e.path) || print(io, "`", e.path, "`: ")
+    e.cause isa Exception && print(io, involvedtext(e))
+    print(io, replace(causetext(e.cause), "\n" => "\n    "))
   end
 end
