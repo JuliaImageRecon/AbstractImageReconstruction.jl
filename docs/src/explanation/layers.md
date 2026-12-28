@@ -50,8 +50,8 @@ be left out, subtract an average of empty frames, or interpolate between empty f
 alternative is a type with its own settings, so choosing another one replaces a part of the tree. In a form this is a
 setting like the others: a choice.
 
-The form keeps a tree for each alternative. One tree is the plan. The others are loose, and choosing one puts it into the
-plan at the place of the choice:
+Each alternative is a small form of its own, with a tree and the settings of this tree. The plan is one tree, the others are
+loose, and choosing one puts it into the plan at the place of the choice:
 
 ```
  plan                                   loose trees
@@ -62,9 +62,11 @@ plan at the place of the choice:
     └─ iterations                          └─ frames
 ```
 
-A form is therefore a forest: it describes all algorithms that its choices can put together. The settings of a loose tree
-are part of the form too, but only those of the chosen tree are shown and can be set. A replaced tree keeps its values
-until it is chosen again.
+A form is therefore a forest: it describes all algorithms that its choices can put together. Only the settings of the chosen
+trees are shown and can be set. A replaced tree keeps its values until it is chosen again.
+
+The author decides what two alternatives have in common. If both have a setting with the same key, it is one setting for
+the user, and its value is kept when the choice changes. With different keys the values are separate.
 
 A form is as easy to use as a flat dictionary, without its problem: it describes settings of the tree and does not replace
 it. Each key says which property it sets, and two values of the same kind have two keys.
@@ -105,5 +107,5 @@ Some boundaries are less obvious:
 - **Place of a default.** The type has the default if it is right nearly always, the plan file if it belongs to one
   reconstruction. If it follows from another setting, a [link](../generated/howto/observing.md) derives it.
 
-The layers also differ in what they allow. A key exists once in a form and stands for the same setting every time. A plan
+The layers also differ in what they allow. A key stands for one setting of a form at any time. A plan
 can have several properties of the same name, and [`setAll!`](@ref) sets all of them.

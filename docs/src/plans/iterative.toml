@@ -25,7 +25,7 @@ _type = "OurRadonReco.IterativeRadonAlgorithm"
 
 [form]
 label = "Iterative reconstruction"
-help = "Fits the image to the data step by step. Slower than the filtered back projection, with sharper edges."
+help = "Fits the image to the data step by step. Slower than the direct reconstruction, with sharper edges."
 
     [[form.entries]]
     key = "iterations"
@@ -34,32 +34,6 @@ help = "Fits the image to the data step by step. Slower than the filtered back p
     help = "More iterations give a sharper image with more noise."
     group = "Solver"
     limits = [1, 100]
-    [[form.entries]]
-    key = "regularization"
-    target = "reco.penalties"
-    label = "Regularization"
-    help = "A stronger regularization gives less noise and smaller values."
-    group = "Solver"
-
-        [[form.entries.choices]]
-        name = "None"
-        value = []
-        [[form.entries.choices]]
-        name = "Weak"
-
-            [[form.entries.choices.value]]
-            _type = "TomographicProblems.L2{Float64}"
-
-                [form.entries.choices.value._value]
-                lambda = 0.001
-        [[form.entries.choices]]
-        name = "Strong"
-
-            [[form.entries.choices.value]]
-            _type = "TomographicProblems.L2{Float64}"
-
-                [form.entries.choices.value._value]
-                lambda = 0.1
     [[form.entries]]
     key = "shape"
     target = "reco.shape"

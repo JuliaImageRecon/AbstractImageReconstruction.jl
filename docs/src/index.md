@@ -28,6 +28,12 @@ image = reconstruct(Radon(), "iterative", data; shape = (32, 32, 32), angles, it
 size(image)
 ```
 
+Some settings exchange a whole step of the reconstruction, here the method. The window belongs to the chosen method:
+
+```@example home
+RecoForm(Radon(), "direct")
+```
+
 ## Layers
 
 A reconstruction has up to three layers. Each one works without those above it:

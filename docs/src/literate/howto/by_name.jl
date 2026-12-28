@@ -13,17 +13,16 @@ RecoForms(Radon())
 form = RecoForm(Radon(), "iterative")
 
 # ## Reconstructing with keywords
-# The settings are the keywords of `reconstruct`. A choice is given by its name:
-image = reconstruct(Radon(), "iterative", sinograms; shape = (32, 32, 32), angles, iterations = 10,
-  regularization = "Strong")
+# The settings are the keywords of `reconstruct`:
+image = reconstruct(Radon(), "iterative", sinograms; shape = (32, 32, 32), angles, iterations = 10)
 size(image)
 
 # The same can be done step by step, for example to look at the settings before the reconstruction. The REPL completes the
 # settings after `form.` and the tab key:
 form.shape = (32, 32, 32)
 form.angles = angles
-form.regularization = "Weak"
-form.regularization
+form.iterations = 20
+form.iterations
 #-
 image = reconstruct(build(form), sinograms)
 size(image)
@@ -35,6 +34,20 @@ plot_image(fig[1, 2], image[:, :, 12, 1]; title = "Reconstruction", colorrange =
 resize_to_layout!(fig)
 fig
 
+# ## Exchanging a step
+# Some settings are a choice between methods, given by its name. What only the chosen method has is indented below it:
+form = RecoForm(Radon(), "direct"; shape = (32, 32, 32), angles)
+
+# Another method can have other settings. The back projection has no window, while the size of the image is a setting of both
+# and keeps its value:
+form.method = "Back projection"
+form
+
+# The same with keywords, whose order does not matter:
+image = reconstruct(Radon(), "direct", sinograms; shape = (32, 32, 32), angles, window = "None",
+  method = "Filtered back projection")
+size(image)
+
 # ## Reading errors
 # A setting with a wrong value is an error, and all of them are reported at once:
 try
@@ -44,14 +57,15 @@ catch err
 end
 
 # Keywords that the reconstruction does not have are skipped with a warning, so the same keywords work for several
-# reconstructions. The filtered back projection has no iterations:
+# reconstructions. The direct reconstruction has no iterations:
 settings = (; shape = (32, 32, 32), angles, iterations = 10)
-filtered, iterative = map(name -> reconstruct(Radon(), name, sinograms; settings...), ("filtered", "iterative"))
-size(filtered) == size(iterative)
+direct, iterative = map(name -> reconstruct(Radon(), name, sinograms; settings...), ("direct", "iterative"))
+size(direct) == size(iterative)
 
 # ## Setting what the form does not show
 # A form leaves out settings that are rarely needed. They are properties of the plan behind the form, which shows
 # everything:
+form = RecoForm(Radon(), "iterative"; shape = (32, 32, 32), angles)
 form.plan
 
 # `reconstruct` takes their names as keywords too. A keyword sets the setting of the form if it has one of that name,

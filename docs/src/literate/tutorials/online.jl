@@ -17,7 +17,7 @@ function (params::WaitingParameters)(::Type{<:AbstractRadonAlgorithm}, data)
   return data
 end
 
-plan = RecoPlan(Radon(), "filtered"; angles, shape)
+plan = RecoPlan(Radon(), "direct"; angles, shape)
 plan.pre = WaitingParameters()
 algo = build(plan)
 frames = [sinograms[:, :, :, i:i] for i in 1:5]

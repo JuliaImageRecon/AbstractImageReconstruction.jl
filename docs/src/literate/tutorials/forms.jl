@@ -32,16 +32,19 @@ using .SlidingRadon: SlidingAverageParameters
 # A form belongs to a plan. We start from the plan of the iterative reconstruction. Its step `pre` averages groups of frames:
 plan = RecoPlan(Radon(), "iterative")
 
-# An entry of the form has a key for scripts, the path of a property, and texts for the user. Our first entry stands for the
-# whole step `pre`. Each of its choices is a tree with settings of its own, and choosing one puts it into the plan:
-preprocessing = FormEntry(:preprocessing, "pre"; label = "Averaging", group = "Data",
-  help = "Averages reduce noise and blur motion.",
-  choices = ["Groups of frames" => plan.pre, "Sliding" => SlidingAverageParameters()])
+# Each of the two preprocessings gets a small form: a plan, and an entry for each setting. An entry has a key for scripts, the
+# path of the property in this plan, and texts for the user:
+groups = RecoForm(plan.pre, [FormEntry(:averages, "numAverages"; label = "Frames per group", limits = (1, 10))];
+  help = "Averages groups of frames, which gives fewer images.")
+sliding = RecoForm(RecoPlan(SlidingAverageParameters), [
+  FormEntry(:width; label = "Width", unit = "frames", limits = (1, 9))];
+  help = "Averages each frame with its neighbors.")
 nothing #hide
 
-# The settings of both trees are entries as well. Only those of the chosen tree are shown and can be set:
-averages = FormEntry(:averages, "pre.numAverages"; label = "Frames per group", group = "Data", limits = (1, 10))
-width = FormEntry(:width, "pre.width"; label = "Width", unit = "frames", group = "Data", limits = (1, 9))
+# The whole step `pre` is one entry, and the two forms are its choices. Choosing one puts its plan into the plan of the
+# reconstruction:
+preprocessing = FormEntry(:preprocessing, "pre"; label = "Averaging", group = "Data",
+  help = "Averages reduce noise and blur motion.", choices = ["Groups of frames" => groups, "Sliding" => sliding])
 nothing #hide
 
 # ## Adding the other settings
@@ -51,7 +54,7 @@ iterations = FormEntry(:iterations, "reco.iterations"; label = "Iterations", gro
   help = "More iterations give a sharper image with more noise.")
 shape_entry = FormEntry(:shape, "reco.shape"; label = "Image size", unit = "voxels", group = "Data")
 angles_entry = FormEntry(:angles, "reco.angles"; label = "Angles of the views", unit = "rad", group = "Data")
-form = RecoForm(plan, [preprocessing, averages, width, iterations, shape_entry, angles_entry];
+form = RecoForm(plan, [preprocessing, iterations, shape_entry, angles_entry];
   label = "Time series", help = "Iterative reconstruction of several frames.")
 
 # ## Trying the form

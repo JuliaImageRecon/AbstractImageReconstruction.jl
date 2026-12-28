@@ -38,7 +38,7 @@ savePlan(stdout, RecoPlan(Radon(), "iterative"), Radon())
 # `reconstruct(Radon(), name, data; kwargs...)` loads the plan, sets the keywords, builds the algorithm and
 # reconstructs:
 params = (; frames = collect(1:3), shape = size(images)[1:3], angles)
-image_filtered = reconstruct(Radon(), "filtered", sinograms; params...)
+image_direct = reconstruct(Radon(), "direct", sinograms; params...)
 image_iter = reconstruct(Radon(), "iterative", sinograms; params...)
 nothing #hide
 
@@ -48,7 +48,7 @@ fig = Figure()
 for i = 1:3
   plot_image(fig[i,1], images[:, :, 12, i], title = i == 1 ? "Phantom" : "")
   plot_image(fig[i,2], sinograms[:, 12, :, i], title = i == 1 ? "Sinogram" : "")
-  plot_image(fig[i,3], image_filtered[:, :, 12, i], title = i == 1 ? "Filtered BP" : "")
+  plot_image(fig[i,3], image_direct[:, :, 12, i], title = i == 1 ? "Filtered BP" : "")
   plot_image(fig[i,4], image_iter[:, :, 12, i], title = i == 1 ? "Iterative" : "")
 end
 resize_to_layout!(fig)
@@ -97,7 +97,7 @@ addmodule!(Radon(), @__MODULE__)
 # ## Listing options
 # `options(plan, path)` returns the types of parameters and algorithms of the registered modules that fit a property,
 # for example for a graphical interface. The modality comes from the root algorithm of the plan:
-plan = RecoPlan(Radon(), "filtered")
+plan = RecoPlan(Radon(), "direct")
 options(plan, "reco")
 #-
 options(plan, "pre")

@@ -69,39 +69,46 @@ iterations = { widget = "slider", marks = [1, 25, 50] }
 key = "solver"
 label = "Solver"
 target = "solver"
+group = "Solver"
     [[form.entries.choices]]
     name = "CGNR"
+        [[form.entries.choices.entries]]
+        key = "iterations"
+        aliases = ["iters"]
+        label = "Iterations"
+        help = "More iterations take longer."
+        target = "iterations"
+        limits = [1, 50]
     [[form.entries.choices]]
     name = "FISTA"
+    help = "Needs a step."
         [form.entries.choices.value]
         _type = "FormTypes.FormFISTA"
         iterations = 30
             [form.entries.choices.value.weight]
             _type = "FormTypes.FormNoWeight"
-
-[[form.entries]]
-key = "iterations"
-aliases = ["iters"]
-label = "Iterations"
-help = "More iterations take longer."
-target = "solver.iterations"
-group = "Solver"
-limits = [1, 50]
-
-[[form.entries]]
-key = "regularization"
-label = "Regularization"
-target = "solver.weight"
-    [[form.entries.choices]]
-    name = "None"
-    [[form.entries.choices]]
-    name = "Weighted"
-    value = { _type = "FormTypes.FormWeight" }
-
-[[form.entries]]
-key = "weight"
-label = "Weight"
-target = "solver.weight.value"
+        [[form.entries.choices.entries]]
+        key = "iterations"
+        aliases = ["iters"]
+        label = "Steps"
+        target = "iterations"
+        limits = [2, 40]
+        [[form.entries.choices.entries]]
+        key = "step"
+        target = "step"
+        [[form.entries.choices.entries]]
+        key = "regularization"
+        label = "Regularization"
+        target = "weight"
+            [[form.entries.choices.entries.choices]]
+            name = "None"
+            [[form.entries.choices.entries.choices]]
+            name = "Weighted"
+            value = { _type = "FormTypes.FormWeight" }
+                [[form.entries.choices.entries.choices.entries]]
+                key = "weight"
+                label = "Weight"
+                target = "value"
 
 [[form.entries]]
 key = "smoothing"
@@ -161,7 +168,7 @@ entryof(form, key) = AIR.findentry(form, key)
     err = caught(() -> form[:iteration] = 2)
     @test err isa PlanError && first(err.names) == "iterations"
     entry = entryof(form, :iterations)
-    @test entry.help == "More iterations take longer." && entry.group == "Solver"
+    @test entry.help == "More iterations take longer." && entryof(form, :solver).group == "Solver"
     @test entryof(form, :voxel).unit == "mm" && entryof(form, :shape).label == "shape"
     # In words without types
     cause(key, value) = caught(() -> form[key] = value).cause
@@ -170,7 +177,7 @@ entryof(form, key) = AIR.findentry(form, key)
     @test cause(:scale, "x") == "Scale must be a number, got \"x\""
     @test cause(:shape, (1, 2, 3)) == "shape must be 2 whole numbers, got (1, 2, 3)"
     @test cause(:smoothing, 1) == "Smoothing must be one of \"Hann\", \"None\", got 1"
-    @test cause(:weight, 1) == "Weight does not exist with the current choices"
+    @test cause(:weight, 1) == "Weight exists only with solver = \"FISTA\" and regularization = \"Weighted\""
   end
 
   @testset "Choices" begin
@@ -185,16 +192,33 @@ entryof(form, key) = AIR.findentry(form, key)
     @test current(:smoothing) == "Hann"
     form[:smoothing] = :cosine
     @test isnothing(current(:smoothing))
-    # Plans keep their values while another one is chosen
-    @test current(:solver) == "CGNR" && !active(:regularization)
-    form[:iterations] = 7
+    # The entries of the chosen form are active, with their texts and limits
+    @test current(:solver) == "CGNR" && !active(:regularization) && !active(:step)
+    @test [e.key for e in AIR.activeentries(form)][1:3] == [:solver, :iterations, :smoothing]
     form[:solver] = "FISTA"
-    @test form.plan.solver isa RecoPlan{FormFISTA} && form[:iterations] == 30
+    @test form.plan.solver isa RecoPlan{FormFISTA} && active(:step)
+    @test entryof(form, :iterations).label == "Steps"
+    @test caught(() -> form[:iterations] = 45).cause == "Steps must lie between 2 and 40, got 45"
+    # The same key is the same setting: a value that was set is kept
+    @test form[:iterations] == 5
     form[:iterations] = 31
     form[:solver] = "CGNR"
-    @test form[:iterations] == 7
+    @test form[:iterations] == 31
+    # unless the new entry does not take it
+    form[:iterations] = 1
     form[:solver] = "FISTA"
     @test form[:iterations] == 31
+    # or it was not set
+    form.plan.solver.iterations = missing
+    form[:solver] = "CGNR"
+    @test form[:iterations] == 1
+    # Values with a key of their own are there when chosen again
+    form[:solver] = "FISTA"
+    form[:step] = 0.1
+    form[:solver] = "CGNR"
+    @test ismissing(form[:step])
+    form[:solver] = "FISTA"
+    @test form[:step] == 0.1
     # Choices within a choice
     @test current(:regularization) == "None" && !active(:weight)
     form[:regularization] = "Weighted"
@@ -205,9 +229,9 @@ entryof(form, key) = AIR.findentry(form, key)
     @test !active(:weight) && ismissing(form[:weight])
     err = caught(() -> form[:weight] = 1)
     @test err isa PlanError && err.path == "weight"
-    # A plan that is no choice
+    # A plan that is no choice has no settings
     form.plan.solver = FormFISTA(iterations = 2)
-    @test isnothing(current(:solver)) && form[:iterations] == 2
+    @test isnothing(current(:solver)) && !active(:iterations) && ismissing(form[:iterations])
   end
 
   @testset "Setting many" begin
@@ -221,6 +245,11 @@ entryof(form, key) = AIR.findentry(form, key)
     @test issetequal([e.path for e in err.errors], ["iterations", "scale", "unknown"])
     @test formtext(form) == before
     @test caught(() -> setAll!(form; iterations = 3, iters = 4)) isa PlanErrors
+    # The new choice decides which entry a key belongs to
+    setAll!(form; iterations = 40, solver = "FISTA")
+    @test form.plan.solver.iterations == 40
+    @test only(caught(() -> setAll!(form; iterations = 45, solver = "FISTA")).errors).cause ==
+          "Steps must lie between 2 and 40, got 45"
     # A dictionary, and a plan as value
     plan = RecoPlan(FormCGNR; iterations = 3)
     setAll!(form, Dict("solver" => plan))
@@ -261,6 +290,7 @@ entryof(form, key) = AIR.findentry(form, key)
     @test again[:weight] == 2.0
     again[:solver] = "CGNR"
     @test again[:iterations] == 5
+    @test last(entryof(again, :solver).choices[2]).help == "Needs a step."
     again[:solver] = "FISTA"
     @test again[:weight] == 2.0
     # The plan of a form file
@@ -273,14 +303,16 @@ entryof(form, key) = AIR.findentry(form, key)
 
     broken(old, new) = caught(() -> testform(replace(FORM_FILE, old => new)))
     err = broken("aliases = [\"iters\"]", "alias = [\"iters\"]")
-    @test err isa PlanError && err.path == "form.entries[2].alias"
+    @test err isa PlanError && err.path == "form.entries[1].choices[1].entries[1].alias"
     @test broken("key = \"iterations\"\n", "") isa PlanError
     @test broken("key = \"scale\"", "key = \"plan\"") isa PlanError
-    @test broken("target = \"solver.iterations\"", "target = \"solver.iteration\"") isa PlanError
+    @test broken("target = \"iterations\"", "target = \"iteration\"") isa PlanError
     @test broken("aliases = [\"iters\"]", "aliases = [\"solver\"]") isa PlanError
     @test broken("limits = [1, 50]", "limits = [50, 1]") isa PlanError
     @test broken("limits = [1, 50]", "limits = 50") isa PlanError
     @test broken("FormTypes.FormWeight", "FormTypes.Nothing") isa PlanError
+    # A choice with a plain value has no entries
+    @test broken("value = \"hann\"", "value = \"hann\", help = \"text\"").path == "form.entries[2].choices[1].help"
     @test caught(() -> testform(first(split(FORM_FILE, "[form]")))) isa PlanError
   end
 
@@ -295,7 +327,7 @@ entryof(form, key) = AIR.findentry(form, key)
     # The key of the form goes before a property of the same name
     @test reco(; iters = 2, scale = 3, second = 1) == 6.0
     @test (@test_logs (:warn, r"`iteration` is skipped.*did you mean `iterations`") reco(; iteration = 3)) == 5.0
-    @test (@test_logs (:warn, r"`weight` is skipped: Weight does not exist") reco(; weight = 3)) == 5.0
+    @test (@test_logs (:warn, r"`weight` is skipped: Weight exists only with solver") reco(; weight = 3)) == 5.0
     err = caught(() -> reco(; iterations = "x", first = "y", regularization = "None"))
     @test err isa PlanErrors && [e.path for e in err.errors] == ["iterations", "first"]
     # Setting the form takes only its keys
@@ -309,13 +341,21 @@ entryof(form, key) = AIR.findentry(form, key)
     @test_throws ArgumentError RecoForm(plan, [FormEntry(:first; label = "A"), FormEntry(:b, "second"; label = "B",
                                                                                          aliases = [:first])])
     @test_throws ArgumentError RecoForm(plan, [FormEntry(:help, "first")])
+    # Keys of different choices can exist together, and targets are not in the part that a choice exchanges
+    nested(key) = RecoForm(RecoPlan(FormCGNR), [FormEntry(key, "iterations")])
+    solver = FormEntry(:solver; choices = ["A" => nested(:n), "B" => nested(:n)])
+    @test RecoForm(plan, [solver]) isa RecoForm
+    @test_throws ArgumentError RecoForm(plan, [solver, FormEntry(:n, "first")])
+    @test_throws ArgumentError RecoForm(plan, [FormEntry(:solver; choices = ["A" => nested(:solver)])])
+    @test_throws ArgumentError RecoForm(plan, [solver, FormEntry(:m, "solver.iterations")])
     @test FormEntry(:first).label == "first"
     @test_throws ArgumentError FormEntry(:a, ["first", "second"]; label = "A", choices = ["x" => FormCGNR()])
     form = RecoForm(plan, [FormEntry(:solver; label = "Solver", choices = ["Slow" => FormCGNR(iterations = 40)])])
     form[:solver] = "Slow"
     @test build(form).solver.iterations == 40
     text = sprint(show, MIME"text/plain"(), testform())
-    @test occursin("iterations = 5", text) && occursin("\"CGNR\"", text) && !occursin("weight =", text)
+    # Settings of a choice are below it
+    @test occursin("\n    iterations = 5", text) && occursin("\"CGNR\"", text) && !occursin("weight =", text)
     # Settings without a group first
     @test findfirst("voxel = ", text) < findfirst("\nSolver\n", text) < findfirst("iterations = ", text)
     @test occursin("Voxel size in mm", text)
