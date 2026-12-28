@@ -73,7 +73,7 @@ size(x)
 # the views along the vertical one.
 function show_images!(fig, images...)
   for (i, (title, image)) in enumerate(images)
-    ax = CairoMakie.Axis(fig[1, 2i - 1]; title, yreversed = true, width = 170, height = 170)
+    ax = CairoMakie.Axis(fig[1, 2i - 1]; title, width = 170, height = 170)
     hidedecorations!(ax)
     Colorbar(fig[1, 2i], heatmap!(ax, image; colorrange = title == "Data" ? extrema(image) : (0, 1)))
   end

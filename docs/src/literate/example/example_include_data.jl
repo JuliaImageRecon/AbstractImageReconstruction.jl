@@ -1,7 +1,7 @@
 using CTOperators, ImagePhantoms, CairoMakie, AbstractImageReconstruction, TomographicProblems, LinearOperatorCollection
 using Tomograms: axiscoords
 function plot_image(figPos, img; title = "", width = 150, height = 150, kwargs...)
-  ax = CairoMakie.Axis(figPos[1, 1]; yreversed=true, title, width, height)
+  ax = CairoMakie.Axis(figPos[1, 1]; title, width, height)
   hidedecorations!(ax)
   hm = heatmap!(ax, img; kwargs...)
   Colorbar(figPos[1, 2], hm)
