@@ -229,7 +229,9 @@ function expectation(e::FormEntry, t, value)
   t <: Bool && return "must be true or false, got $got"
   t <: Real && return "must be a $(kind(t)), got $got"
   t <: AbstractString && return "must be a text, got $got"
-  t <: Tuple{Vararg{Real}} && isconcretetype(t) && return "must be $(fieldcount(t)) $(kind(eltype(t)))s, got $got"
+  if t <: Tuple{Vararg{Real}}
+    return "must be $(isconcretetype(t) ? "$(fieldcount(t)) " : "")$(kind(eltype(t)))s, got $got"
+  end
   t <: AbstractVector{<:Real} && return "must be a list of $(kind(eltype(t)))s, got $got"
   return "cannot be $got"
 end
@@ -391,10 +393,18 @@ function Base.show(io::IO, ::MIME"text/plain", form::RecoForm)
   end
 end
 
+function missingtext(form::RecoForm, e::FormEntry)
+  plan, name, _ = first(targets(form, e))
+  name in requiredmissing(plan) && return "missing (required)"
+  default = get(something(fielddefaults(typeof(plan).parameters[1]), Dict()), name, nothing)
+  return isnothing(default) || !isempty(e.choices) ? "default" : "$default (default)"
+end
+
 function showentry(io::IO, form::RecoForm, e::FormEntry)
   name = choice(form, e)
   value = getvalue(form, e)
-  text = !isnothing(name) ? repr(name) : ismissing(value) ? "default" : value isa RecoPlan ? "custom" : repr(value)
+  text = !isnothing(name) ? repr(name) : ismissing(value) ? missingtext(form, e) :
+         value isa RecoPlan ? "custom" : repr(value; context = :limit => true)
   print(io, "\n  ", e.key, " = ", text)
   muted(io, "  # " * e.label)
   isnothing(e.unit) || muted(io, " in " * e.unit)

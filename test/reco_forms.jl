@@ -319,5 +319,9 @@ entryof(form, key) = AIR.findentry(form, key)
     # Settings without a group first
     @test findfirst("voxel = ", text) < findfirst("\nSolver\n", text) < findfirst("iterations = ", text)
     @test occursin("Voxel size in mm", text)
+    # Settings without value
+    @test occursin("scale = 1.0 (default)", text) && occursin("smoothing = default", text)
+    @test occursin("shape = missing (required)",
+                   sprint(show, MIME"text/plain"(), RecoForm(RecoPlan(FormGrid), [FormEntry(:shape)])))
   end
 end
