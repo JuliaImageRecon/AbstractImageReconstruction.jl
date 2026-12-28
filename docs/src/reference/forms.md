@@ -7,9 +7,5 @@ AbstractImageReconstruction.RecoForms
 Base.copy(::RecoForm)
 AbstractImageReconstruction.saveForm
 AbstractImageReconstruction.loadForm
-AbstractImageReconstruction.getvalue
-AbstractImageReconstruction.setvalue!
-AbstractImageReconstruction.activeentries
-AbstractImageReconstruction.isactive
 AbstractImageReconstruction.choice
 ```

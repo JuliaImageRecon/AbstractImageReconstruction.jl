@@ -103,16 +103,16 @@ function lowerentry(ctx::PlanContext, form::RecoForm, e::FormEntry)
   isempty(e.aliases) || (table["aliases"] = string.(e.aliases))
   isnothing(e.limits) || (table["limits"] = collect(Any, e.limits))
   isempty(e.choices) && return table
-  plan, name, current = walkpath(form.plan, parsepath(first(e.targets)))
-  table["choices"] = map(e.choices) do (choicename, value)
-    c = TomlTable("name" => choicename)
-    at_choice = at(ctx, "form.$(e.key).$choicename")
+  plan, property, current = walkpath(form.plan, parsepath(first(e.targets)))
+  table["choices"] = map(e.choices) do (name, value)
+    c = TomlTable("name" => name)
+    at_choice = at(ctx, "form.$(e.key).$name")
     if value isa RecoForm
       value.plan === current || (c["value"] = lowerplan(at_choice, value.plan))
       lowerform!(c, at_choice, value)
       isempty(value.entries) && delete!(c, "entries")
     elseif value !== current
-      c["value"] = lowervalue(at_choice, type(plan, name), value)
+      c["value"] = lowervalue(at_choice, type(plan, property), value)
     end
     return c
   end
@@ -168,7 +168,7 @@ end
 
 function liftentry(style, version, plan::RecoPlan, raw, path)
   table = formtable(raw, path, ENTRY_KEYS, ("key", "target"))
-  choices = Pair{String, Any}[]
+  choices = Pair{Any, Any}[]
   rawchoices = get(table, "choices", Any[])
   if !isempty(rawchoices)
     target = table["target"] isa AbstractVector ? first(table["target"]) : table["target"]

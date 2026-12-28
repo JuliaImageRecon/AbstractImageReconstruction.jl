@@ -1,5 +1,5 @@
 include("../../literate/example/example_include_all.jl") #hide
-using AbstractImageReconstruction: activeentries, getvalue, setvalue!, choice #hide
+using AbstractImageReconstruction: choice #hide
 
 # # Show a Form in a Frontend
 # A `RecoForm` holds what a graphical interface or a server needs to show the settings of a reconstruction, and it takes the
@@ -9,28 +9,25 @@ form = RecoForm(Radon(), "direct"; shape = (32, 32, 32), angles)
 nothing #hide
 
 # ## Listing the inputs
-# `activeentries(form)` gives the settings that exist with the current choices. The fields of a [`FormEntry`](@ref) hold the
-# texts, the unit, the group, the limits and the choices. These functions of `AbstractImageReconstruction` give the current
-# state of an entry:
-#
-# - `getvalue(form, entry)`: the value, `missing` if it is not set
-# - `choice(form, entry)`: the name of the current choice, `nothing` if the value is not one of the choices
+# Iterating over a form gives the settings that exist with the current choices. The fields of a [`FormEntry`](@ref) hold the
+# texts, the unit, the group, the limits and the choices. `form[key]` is the value, `missing` if it is not set, and
+# `AbstractImageReconstruction.choice(form, key)` is the name of the current choice, `nothing` if the value is none of them:
 function listinputs(form)
-  for entry in activeentries(form)
+  for entry in form
     entry.key == :angles && continue
     unit = isnothing(entry.unit) ? "" : " ($(entry.unit))"
-    value = something(choice(form, entry), getvalue(form, entry))
+    value = something(choice(form, entry.key), form[entry.key])
     println(entry.label, unit, ": ", value)
   end
 end
 listinputs(form)
 
 # ## Taking input
-# `setvalue!` sets an entry, a choice by its name. An error is a [`PlanError`](@ref) with the key of the entry as `path`, and a
-# text for the user as `cause`. The form keeps its old value:
+# `form[key] = value` sets a value, a choice by its name. An error is a [`PlanError`](@ref) with the key as `path`, and a text
+# for the user as `cause`. The form keeps its old value:
 method, frames, averages = form.entries
 error = try
-  setvalue!(form, averages, 1000)
+  form[averages.key] = 1000
 catch err
   err
 end
@@ -58,7 +55,7 @@ form.averages = 5;
 # ## Following choices
 # A choice can be a form with settings of its own. After a change, other entries are active and the inputs are listed again.
 # Settings of the same key keep their value:
-setvalue!(form, method, "Back projection")
+form.method = "Back projection"
 listinputs(form)
 
 # A frontend can show what a choice brings before it is made. The value of the choice is a [`RecoForm`](@ref) with a help text
