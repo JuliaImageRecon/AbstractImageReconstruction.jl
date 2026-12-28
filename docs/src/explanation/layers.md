@@ -43,16 +43,36 @@ Users change a prepared plan instead of constructing the tree. [`build`](@ref) t
 ## Flattening the tree with forms
 
 A plan still has the structure and the names of the code. A [`RecoForm`](@ref) is a flat list of the settings that matter,
-with labels, units, limits and choices that can be understood without the code. A choice can stand for a whole part of the
-tree, such as a solver with its settings.
+with labels, units and limits that can be understood without the code.
+
+Changing a number is not enough to configure a reconstruction, because steps have alternatives. A background correction can
+be left out, subtract an average of empty frames, or interpolate between empty frames before and after the measurement. Each
+alternative is a type with its own settings, so choosing another one replaces a part of the tree. In a form this is a
+setting like the others: a choice.
+
+The form keeps a tree for each alternative. One tree is the plan. The others are loose, and choosing one puts it into the
+plan at the place of the choice:
+
+```
+ plan                                   loose trees
+ ├─ pre                                 ├─ Interpolated
+ │  ├─ averages                         │  ├─ framesBefore
+ │  └─ background  <── one of these ──  │  └─ framesAfter
+ └─ reco                                └─ Averaged
+    └─ iterations                          └─ frames
+```
+
+A form is therefore a forest: it describes all algorithms that its choices can put together. The settings of a loose tree
+are part of the form too, but only those of the chosen tree are shown and can be set. A replaced tree keeps its values
+until it is chosen again.
 
 A form is as easy to use as a flat dictionary, without its problem: it describes settings of the tree and does not replace
 it. Each key says which property it sets, and two values of the same kind have two keys.
 
 ```
- form        keys: iterations, regularization, ...
-   |           sets
- plan        paths: reco.iterations, reco.penalties, ...
+ form        keys: iterations, background, frames, ...
+   |           sets values, puts chosen trees into the plan
+ plan        paths: reco.iterations, pre.background.frames, ...
    |           build
  algorithm   steps with fixed settings
    |           reconstruct(algorithm, data)

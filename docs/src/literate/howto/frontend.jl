@@ -12,7 +12,7 @@ nothing #hide
 # `form.entries` are the settings. The fields of a [`FormEntry`](@ref) hold the texts, the unit, the group, the limits and
 # the choices. These functions of `AbstractImageReconstruction` give the current state of an entry:
 #
-# - `isactive(form, entry)`: whether the setting exists with the current choices. A setting of a solver that is not chosen
+# - `isactive(form, entry)`: whether the setting exists with the current choices. A setting of a step that is not chosen
 #   does not.
 # - `getvalue(form, entry)`: the value, `missing` if it is not set
 # - `choice(form, entry)`: the name of the current choice, `nothing` if the value is not one of the choices

@@ -31,16 +31,19 @@ group = "Solver"
 limits = [1, 100]
 
 [[form.entries]]
-key = "solver"
-target = "reco.solver"
-label = "Solver"
+key = "preprocessing"
+target = "pre"
+label = "Averaging"
 
     [[form.entries.choices]]
-    name = "CGNR"               # without a value: the value in the plan
+    name = "Groups of frames"   # without a value: the part of the plan at the target
 
     [[form.entries.choices]]
-    name = "FISTA"
-    value = "RegularizedLeastSquares.FISTA"
+    name = "Sliding"
+
+        [form.entries.choices.value]
+        _type = "SlidingRadon.SlidingAverageParameters"
+        width = 3
 
 [form.custom.viewer.iterations] # for the package `viewer`
 widget = "slider"

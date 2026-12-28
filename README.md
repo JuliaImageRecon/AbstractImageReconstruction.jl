@@ -26,7 +26,8 @@ image = reconstruct(Radon(), "iterative", data; shape = (32, 32, 32), angles, it
 
 There are three layers, and each one works without those above it:
 
-* A **form** is a flat list of settings with texts, limits and choices, for scripts and graphical interfaces.
+* A **form** is a flat list of settings with texts and limits, for scripts and graphical interfaces. Its choices exchange
+  whole steps of the reconstruction.
 * A **plan** is the full tree of steps and settings. It can be incomplete, changed, observed and saved.
 * An **algorithm** is ordinary Julia code with fixed settings. It can loop, branch and run other algorithms.
 

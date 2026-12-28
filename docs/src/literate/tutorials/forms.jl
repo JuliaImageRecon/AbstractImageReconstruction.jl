@@ -1,8 +1,9 @@
 include("../../literate/example/example_include_all.jl") #hide
 
 # # Offer Reconstructions as Forms
-# A form gives the users of a package a short list of settings with texts, limits and choices. This tutorial adds a second
-# preprocessing to the package of the previous tutorials and lets the user choose between both.
+# A form gives the users of a package a short list of settings. With its choices, users also exchange whole steps of the
+# reconstruction, without knowing the types behind them. This tutorial adds a second preprocessing to the package of the
+# previous tutorials and lets the user choose between both.
 
 # ## Adding a preprocessing
 # The preprocessing of the package averages groups of frames, which gives fewer images. The alternative is a sliding average:
@@ -27,45 +28,50 @@ end
 end
 using .SlidingRadon: SlidingAverageParameters
 
-# ## Choosing the settings
-# A form belongs to a plan. We start from the plan of the iterative reconstruction:
+# ## Exchanging a step
+# A form belongs to a plan. We start from the plan of the iterative reconstruction. Its step `pre` averages groups of frames:
 plan = RecoPlan(Radon(), "iterative")
 
-# Each entry of the form has a key for scripts, the path of a property, and texts for the user. We begin with two simple
-# settings:
-iterations = FormEntry(:iterations, "reco.iterations"; label = "Iterations", group = "Solver", limits = (1, 100),
-  help = "More iterations give a sharper image with more noise.")
-regularization = FormEntry(:regularization, "reco.penalties"; label = "Regularization", group = "Solver",
-  choices = ["Weak" => [L2(0.001)], "Strong" => [L2(0.1)]])
-nothing #hide
-
-# The preprocessing is a choice between two parts of the plan. The settings of both are entries too. They have different
-# paths, and only those of the chosen part can be set:
+# An entry of the form has a key for scripts, the path of a property, and texts for the user. Our first entry stands for the
+# whole step `pre`. Each of its choices is a tree with settings of its own, and choosing one puts it into the plan:
 preprocessing = FormEntry(:preprocessing, "pre"; label = "Averaging", group = "Data",
   help = "Averages reduce noise and blur motion.",
   choices = ["Groups of frames" => plan.pre, "Sliding" => SlidingAverageParameters()])
+nothing #hide
+
+# The settings of both trees are entries as well. Only those of the chosen tree are shown and can be set:
 averages = FormEntry(:averages, "pre.numAverages"; label = "Frames per group", group = "Data", limits = (1, 10))
 width = FormEntry(:width, "pre.width"; label = "Width", unit = "frames", group = "Data", limits = (1, 9))
 nothing #hide
 
-# The size of the image and the angles have no default, so the form needs them as well:
+# ## Adding the other settings
+# The iterations belong to a step that is always there. The size of the image and the angles have no default, so the form
+# needs them as well:
+iterations = FormEntry(:iterations, "reco.iterations"; label = "Iterations", group = "Solver", limits = (1, 100),
+  help = "More iterations give a sharper image with more noise.")
 shape_entry = FormEntry(:shape, "reco.shape"; label = "Image size", unit = "voxels", group = "Data")
 angles_entry = FormEntry(:angles, "reco.angles"; label = "Angles of the views", unit = "rad", group = "Data")
-form = RecoForm(plan, [iterations, regularization, preprocessing, averages, width, shape_entry, angles_entry];
+form = RecoForm(plan, [preprocessing, averages, width, iterations, shape_entry, angles_entry];
   label = "Time series", help = "Iterative reconstruction of several frames.")
 
 # ## Trying the form
-# After another choice, its settings appear. The other part keeps its values until it is chosen again:
+# With the other choice, the setting of the sliding average replaces that of the groups:
 form.averages = 5
 form.preprocessing = "Sliding"
 form
 
+# The plan behind the form has another step now, and `build` would give another algorithm:
+form.plan.pre
+
+# The replaced tree keeps its values until it is chosen again:
+form.preprocessing = "Groups of frames"
+form.averages
+
 # ## Publishing the form
-# The file of a form contains its plan. The form goes into a folder of the registry, and `addmodule!` allows the types of
+# The file of a form contains its plan and the trees of all choices. The form goes into a folder of the registry, and `addmodule!` allows the types of
 # the module in files:
 addmodule!(Radon(), SlidingRadon)
 folder = mktempdir()
-form.preprocessing = "Groups of frames"
 form.averages = 1
 saveForm(joinpath(folder, "timeseries.toml"), form)
 addplans!(Radon(), folder)

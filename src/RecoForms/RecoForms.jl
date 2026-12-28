@@ -2,7 +2,8 @@ export FormEntry, RecoForm, RecoForms
 @compat public getvalue, setvalue!, isactive, choice
 
 # A form is a list of settings of a plan for users who do not know the plan. The values are those of the plan; the form
-# adds keys, texts, limits and choices. A graphical display is up to other packages.
+# adds keys, texts, limits and choices. The plans of the choices are trees of their own, and choosing one puts it into the
+# plan. A graphical display is up to other packages.
 
 """
     FormEntry(key, targets = string(key); label = string(key), help = nothing, group = nothing, unit = nothing,
@@ -16,8 +17,17 @@ A setting of a [`RecoForm`](@ref) with the name `key`.
 * `group` is the heading under which the setting is shown, together with the others of this group
 * `aliases` are other keys for the setting
 * `limits` are the smallest and the largest value of a number, or of the numbers of a tuple or vector
-* `choices` are pairs of a name and a value. A value can be a plan or parameters: choosing it replaces the subplan at
-  the target
+* `choices` are pairs of a name and a plan or parameters. Choosing one replaces the part of the plan at the target. The
+  settings of the plans of all choices can be targets of other entries. A choice can also have a plain value, such as a
+  type or a number
+
+# Example
+
+```julia
+FormEntry(:preprocessing, "pre"; choices = ["Groups of frames" => plan.pre, "Sliding" => SlidingAverageParameters()])
+FormEntry(:averages, "pre.numAverages")   # a setting of the first choice
+FormEntry(:width, "pre.width")            # a setting of the second one
+```
 """
 struct FormEntry
   key::Symbol
@@ -65,9 +75,9 @@ dictionary `form.custom` is saved and loaded with the form and not used otherwis
 each in a table with a name of its own. In this table, the key of a setting names the data of the setting:
 `form.custom["viewer"]["iterations"]`.
 
-A choice with a plan puts this plan into the tree. The form keeps the plans of all choices, so a plan that is replaced
-has its values again when it is chosen the next time. Settings whose target is not part of the plan are not active, see
-[`isactive`](@ref AbstractImageReconstruction.isactive).
+A form holds several trees: `plan`, and the plans of the choices that are not chosen. Choosing one puts it into `plan` at
+the target of the entry, and the plan that was there leaves it with its values, until it is chosen again. Settings whose
+target is not part of `plan` are not active, see [`isactive`](@ref AbstractImageReconstruction.isactive).
 
 Errors name settings instead of paths: the `path` of a [`PlanError`](@ref) is the key of the setting. It is empty for an
 error in a property that the form does not have; `names` then holds the path.

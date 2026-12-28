@@ -34,7 +34,7 @@ A reconstruction has up to three layers. Each one works without those above it:
 
 | Layer | What it is | Written by |
 |:------|:-----------|:-----------|
-| [Form](generated/howto/by_name.md) | A flat list of settings with texts, limits and choices, saved in a file with its plan | Package, or anyone who adapts a reconstruction |
+| [Form](generated/howto/by_name.md) | A flat list of settings with texts and limits, and choices that exchange whole steps, saved in a file with its plan | Package, or anyone who adapts a reconstruction |
 | [Plan](generated/howto/setting.md) | The full tree of steps and settings, which can be incomplete, changed and saved | Package, or a script |
 | [Algorithm](generated/tutorials/direct.md) | The steps with fixed settings, and the code that runs them | Package |
 
