@@ -39,8 +39,8 @@ end
 pre = RadonPreprocessingParameters(frames = collect(1:1))
 store = CacheStore()
 for iterations in [1, 2]
-  reco = IterativeRadonReconstructionParameters(; eltype = eltype(sinograms), angles = angles, iterations,
-    shape = size(images)[1:3], reg = [L2Regularization(0.001)], solver = CGNR)
+  reco = IterativeRadonReconstructionParameters(; angles, iterations,
+    shape = size(images)[1:3], penalties = [L2(0.001)], solver = CGNRSpec)
   algo = withcaches(() -> CachedRadonAlgorithm(pre, reco), store)
   reconstruct(algo, sinograms)
 end
@@ -55,8 +55,8 @@ cacheinfo(store)
 # the plan, which its copies share. We sweep over the number of iterations. Each `build` creates a new algorithm, but
 # all of them use the operator cached in the plan:
 pre = RecoPlan(RadonPreprocessingParameters; frames = collect(1:1))
-reco = RecoPlan(IterativeRadonReconstructionParameters; eltype = eltype(sinograms), angles = angles,
-  shape = size(images)[1:3], iterations = 1, reg = [L2Regularization(0.001)], solver = CGNR)
+reco = RecoPlan(IterativeRadonReconstructionParameters; angles,
+  shape = size(images)[1:3], iterations = 1, penalties = [L2(0.001)], solver = CGNRSpec)
 plan = RecoPlan(CachedRadonAlgorithm; pre, reco)
 
 for iterations in [1, 2, 5]

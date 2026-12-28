@@ -10,9 +10,9 @@ from packages for an imaging modality, such as [CTReco.jl](https://github.com/Ju
 Such a package offers its reconstructions by name. This documentation builds a small one for Radon data, whose forms are:
 
 ```@example home
-cd(() -> include(abspath("example_include_all.jl")), "literate/example") # hide
+include("literate/example/example_include_all.jl") # hide
 data = sinograms # hide
-forms(Radon())
+RecoForms(Radon())
 ```
 
 A form lists the settings of a reconstruction:
@@ -36,7 +36,7 @@ A reconstruction has up to three layers. Each one works without those above it:
 |:------|:-----------|:-----------|
 | [Form](generated/howto/by_name.md) | A flat list of settings with texts, limits and choices, saved in a file with its plan | Package, or anyone who adapts a reconstruction |
 | [Plan](generated/howto/setting.md) | The full tree of steps and settings, which can be incomplete, changed and saved | Package, or a script |
-| [Algorithm](generated/example/1_interface.md) | The steps with fixed settings, and the code that runs them | Package |
+| [Algorithm](generated/tutorials/direct.md) | The steps with fixed settings, and the code that runs them | Package |
 
 [Forms, Plans and Algorithms](explanation/layers.md) explains why there are three and which one is responsible for what.
 
@@ -44,8 +44,8 @@ A reconstruction has up to three layers. Each one works without those above it:
 
 - **Reconstructing with a package:** [Reconstruct by Name](generated/howto/by_name.md), then the documentation of the
   package for its data and settings.
-- **Writing a package:** the [tutorials](example_intro.md) build the example package from its first type to its plans. The
-  how-to guides cover [state](generated/howto/constructors.md), [caching](generated/howto/caching.md),
+- **Writing a package:** [Getting Started](generated/tutorials/getting_started.md) writes a small one on one page. The
+  [tutorials](generated/tutorials/direct.md) build a larger one, from its first type to its forms. The how-to guides cover [state](generated/howto/constructors.md), [caching](generated/howto/caching.md),
   [plan files](generated/howto/registering.md) and [forms](generated/howto/forms.md).
 - **Building a frontend or server:** [Show a Form in a Frontend](generated/howto/frontend.md), and
   [Observe and Link Properties](generated/howto/observing.md) for an editor of the whole plan.

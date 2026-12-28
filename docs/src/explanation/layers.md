@@ -22,11 +22,11 @@ alternatives, and each alternative has its own settings: FISTA has a step size, 
 holds exactly the settings it uses. Someone who needs another alternative defines a type and its method. The algorithm
 calls it like the others, without a change to the package.
 
-**Each step holds its own values.** The same setting can need different values in different places. In magnetic particle
-imaging, for example, several periods of a measurement are often joined before the Fourier transform, while the calibration
-data are already joined. If all settings are in one flat dictionary, there is one entry for the number of periods. The code
-then has to replace the value of the user on the way to the calibration data, which the user does not see. With nested
-steps, both values exist, can be read and are saved. No step changes a setting of another step.
+**Each step holds its own values.** The same setting can need different values in different places. A measurement and its
+calibration data often pass the same kind of preprocessing, for example with averages of 10 frames for the one and none for
+the other. If all settings are in one flat dictionary, there is only one entry for the averages. The code then has to replace
+the value of the user on the way to the calibration data, which the user does not see. With nested steps, both values exist,
+can be read and are saved. No step changes a setting of another step.
 
 Steps contain steps, and so the settings of an algorithm form a tree. A step also checks its own settings, and can cache
 its own result: another number of iterations does not repeat the preprocessing.
@@ -52,7 +52,7 @@ it. Each key says which property it sets, and two values of the same kind have t
 ```
  form        keys: iterations, regularization, ...
    |           sets
- plan        paths: reco.iterations, reco.reg, ...
+ plan        paths: reco.iterations, reco.penalties, ...
    |           build
  algorithm   steps with fixed settings
    |           reconstruct(algorithm, data)

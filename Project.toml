@@ -37,6 +37,7 @@ RegularizedLeastSquares = "1e9c538a-f78c-5de5-8ffb-0b6dbe892d23"
 Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 Tomograms = "a558cd07-c343-4fc3-8cfc-66b31d775242"
+TomographicProblems = "b54b7fca-52f0-4877-80a2-d07011eef603"
 
 [targets]
-test = ["Test", "CTOperators", "FFTW", "Tomograms", "ImagePhantoms", "JLArrays", "CairoMakie", "LinearOperatorCollection", "RegularizedLeastSquares", "Statistics"]
+test = ["Test", "CTOperators", "FFTW", "Tomograms", "ImagePhantoms", "JLArrays", "CairoMakie", "LinearOperatorCollection", "RegularizedLeastSquares", "Statistics", "TomographicProblems"]

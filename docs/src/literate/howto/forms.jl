@@ -8,12 +8,12 @@ include("../../literate/example/example_include_all.jl") #hide
 # ## Writing the entries
 # A form has a plan and an entry per setting. An entry has a key and the path of the property. Texts, a group, limits and
 # choices are optional:
-plan = RecoPlan(Radon(), "iterative"; frames = collect(1:3), shape = size(images)[1:3], angles, eltype = eltype(sinograms))
+plan = RecoPlan(Radon(), "iterative"; frames = collect(1:3), shape = size(images)[1:3], angles)
 form = RecoForm(plan, [
   FormEntry(:iterations, "reco.iterations"; label = "Iterations", group = "Solver", limits = (1, 50),
     help = "More iterations give a sharper image with more noise."),
-  FormEntry(:regularization, "reco.reg"; label = "Regularization", group = "Solver",
-    choices = ["Weak" => [L2Regularization(0.001)], "Strong" => [L2Regularization(0.1)]]),
+  FormEntry(:regularization, "reco.penalties"; label = "Regularization", group = "Solver",
+    choices = ["Weak" => [L2(0.001)], "Strong" => [L2(0.1)]]),
   FormEntry(:preprocessing, "pre"; label = "Preprocessing", choices = [
     "Single frames" => plan.pre, "Averages" => RadonPreprocessingParameters(frames = collect(1:3), numAverages = 3)]),
   FormEntry(:averages, "pre.numAverages"; label = "Averaged frames", limits = (1, 3)),
@@ -24,7 +24,7 @@ form = RecoForm(plan, [
 # REPL completes after `form.` and the tab key. A choice is set by its name:
 form.iterations = 5
 form.regularization = "Strong"
-plan.reco.reg
+plan.reco.penalties
 
 # A choice can be a plan, which then replaces the subplan. The form keeps the plans of all choices, so their values are
 # there again when switching back:
@@ -54,7 +54,7 @@ size(reconstruct(algo, sinograms))
 # no other files:
 saveForm(stdout, form)
 
-# `forms(Radon())` lists the forms in the folders of the registry with their labels. `RecoForm(Radon(), name)` loads a
+# `RecoForms(Radon())` lists the forms in the folders of the registry with their labels. `RecoForm(Radon(), name)` loads a
 # form by its name, and `RecoPlan(Radon(), name)` loads the plan of the same file with all its properties.
 
 # ## Choosing keys

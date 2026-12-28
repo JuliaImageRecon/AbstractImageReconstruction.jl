@@ -12,7 +12,7 @@ using Observables
 plan = RecoPlan(IterativeRadonAlgorithm;
   pre = RecoPlan(RadonPreprocessingParameters; frames = collect(1:3)),
   reco = RecoPlan(IterativeRadonReconstructionParameters; angles, shape, iterations = 10,
-    reg = [L2Regularization(0.001)], solver = CGNR))
+    penalties = [L2(0.001)], solver = CGNRSpec))
 
 # ## Listening to a property
 # `plan[:name]` returns the `Observable` of a property, and `on(f, plan, :name)` adds a listener to it. Our listener
@@ -52,13 +52,13 @@ path_seen
 # A property is set, derived or missing. A missing property has no value, and `build` leaves it out so that the default
 # of the constructor applies. Printing a plan shows defaults in a muted form and marks required properties without
 # value, here the solver:
-plan.reco.eltype = missing
+plan.reco.penalties = missing
 plan.reco.solver = missing
-ismissing(plan.reco, :eltype)
+ismissing(plan.reco, :penalties)
 #-
 plan.reco
 #-
-plan.reco.solver = CGNR;
+plan.reco.solver = CGNRSpec;
 
 # ## Linking properties
 # A link derives the value of a property from other properties while the property is not set. For example, we average

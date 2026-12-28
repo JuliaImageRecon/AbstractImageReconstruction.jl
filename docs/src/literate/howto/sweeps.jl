@@ -17,12 +17,11 @@ include("../../literate/example/example_include_all.jl") #hide
 # First, create a base reconstruction plan:
 pre = RecoPlan(RadonPreprocessingParameters; frames = collect(1:1))
 reco = RecoPlan(IterativeRadonReconstructionParameters; 
-  eltype = eltype(sinograms), 
   angles = angles, 
   shape = size(images)[1:3],
   iterations = 10, 
-  reg = [L2Regularization(0.001)], 
-  solver = CGNR)
+  penalties = [L2(0.001)], 
+  solver = CGNRSpec)
 plan_template = RecoPlan(IterativeRadonAlgorithm; pre = pre, reco = reco)
 
 # Now create a sweep over the iterations field:
@@ -51,7 +50,7 @@ sweep_macro = @plan_sweep(plan_template.reco.iterations = [1, 5, 10, 20])
 # ## Searching a grid with `Iterators.product`
 # When you want to explore combinations of multiple parameters, use `Iterators.product` to create a Cartesian product of sweeps:
 sweep_iterations = @plan_sweep(plan_template.reco.iterations = [5, 10, 20])
-sweep_solver = @plan_sweep(plan_template.reco.solver = [CGNR, Kaczmarz])
+sweep_solver = @plan_sweep(plan_template.reco.solver = [CGNRSpec, FISTASpec])
 
 grid = Iterators.product(sweep_iterations, sweep_solver)
 
@@ -65,15 +64,15 @@ for (i, plan) in enumerate(grid)
 end
 parameters
 
-# This gives us 3 × 2 = 6 combinations: (5, CGNR), (10, CGNR), (20, CGNR), (5, Kaczmarz), (10, Kaczmarz), (20, Kaczmarz)
+# This gives us 3 × 2 = 6 combinations: 5, 10 and 20 iterations with each solver
 
 # ## Zipping sweeps with `Iterators.zip`
 # For sweeps that should iterate in parallel (same index), use `Iterators.zip`:
 iterations_list = [5, 10, 20]
-reg_values = [L2Regularization(0.0001), L2Regularization(0.001), L2Regularization(0.01)]
+reg_values = [L2(0.0001), L2(0.001), L2(0.01)]
 
 sweep_iter = @plan_sweep(plan_template.reco.iterations = iterations_list)
-sweep_reg = @plan_sweep(plan_template.reco.reg = [[r] for r in reg_values])
+sweep_reg = @plan_sweep(plan_template.reco.penalties = [[r] for r in reg_values])
 
 zipped = Iterators.zip(sweep_iter, sweep_reg)
 

@@ -18,7 +18,7 @@ A package offers its reconstructions by name. With the package for Radon data th
 [documentation](https://JuliaImageRecon.github.io/AbstractImageReconstruction.jl) builds:
 
 ```julia
-forms(Radon())                          # the names of the reconstructions
+RecoForms(Radon())                      # the names of the reconstructions
 form = RecoForm(Radon(), "iterative")   # the settings with their limits and choices
 
 image = reconstruct(Radon(), "iterative", data; shape = (32, 32, 32), angles, iterations = 10)

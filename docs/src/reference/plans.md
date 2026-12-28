@@ -46,3 +46,10 @@ AbstractImageReconstruction.parent!(::RecoPlan, ::AbstractRecoPlan)
 AbstractImageReconstruction.parentproperty
 AbstractImageReconstruction.parentproperties
 ```
+
+## Sweeps
+
+```@docs
+AbstractImageReconstruction.PlanSweep
+AbstractImageReconstruction.@plan_sweep
+```

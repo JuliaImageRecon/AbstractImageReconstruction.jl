@@ -1,11 +1,9 @@
+# The package of the tutorials. Its files are also inserted into the tutorials.
 module OurRadonReco
 
-using CTOperators, AbstractImageReconstruction, RegularizedLeastSquares
-
-
-include("../../literate/example/1_interface.jl") 
-include("../../literate/example/2_direct.jl") 
-include("../../literate/example/4_iterative.jl") 
+include("interface.jl")
+include("direct.jl")
+include("iterative.jl")
 
 end
 

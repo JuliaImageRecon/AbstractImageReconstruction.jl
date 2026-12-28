@@ -13,8 +13,8 @@ end
 AbstractImageReconstruction.perform(algo::TwoStepRadonAlgorithm, data) = reconstruct(algo.fine, data)
 
 iterative(iterations) = IterativeRadonAlgorithm(; pre = RadonPreprocessingParameters(frames = collect(1:3)),
-  reco = IterativeRadonReconstructionParameters(; eltype = eltype(sinograms), shape, angles, iterations,
-    reg = [L2Regularization(0.001)], solver = CGNR))
+  reco = IterativeRadonReconstructionParameters(; shape, angles, iterations,
+    penalties = [L2(0.001)], solver = CGNRSpec))
 plan = toPlan(TwoStepRadonAlgorithm(; coarse = iterative(2), fine = iterative(10)))
 
 # ## Setting by name and by path
@@ -72,7 +72,7 @@ setAll!(plan; iteration = 3)
 # A value that fits none of the properties of its name is an error. All keywords are checked before the first one is
 # set and all errors are thrown together as `PlanErrors`, so on an error nothing changes:
 try
-  setAll!(plan; iterations = "many", solver = FISTA)
+  setAll!(plan; iterations = "many", solver = FISTASpec)
 catch err
   showerror(stdout, err)
 end

@@ -9,19 +9,19 @@ _type = "OurRadonReco.IterativeRadonAlgorithm"
 
     [plan.reco]
     _type = "OurRadonReco.IterativeRadonReconstructionParameters"
-    eltype = "Float32"
     iterations = 20
-    solver = "RegularizedLeastSquares.CGNR"
+    solver = "TomographicProblems.RegLS.CGNRSpec"
 
-        [[plan.reco.reg]]
-        _type = "RegularizedLeastSquares.L2Regularization{Float64}"
+        [[plan.reco.constraints]]
+        _type = "TomographicProblems.PositiveProjection"
 
-            [plan.reco.reg._value]
-            "λ" = 0.001
-        [[plan.reco.reg]]
-        _type = "RegularizedLeastSquares.PositiveRegularization"
+            [plan.reco.constraints._value]
 
-            [plan.reco.reg._value]
+        [[plan.reco.penalties]]
+        _type = "TomographicProblems.L2{Float64}"
+
+            [plan.reco.penalties._value]
+            lambda = 0.001
 
 [form]
 label = "Iterative reconstruction"
@@ -36,32 +36,30 @@ help = "Fits the image to the data step by step. Slower than the filtered back p
     limits = [1, 100]
     [[form.entries]]
     key = "regularization"
-    target = "reco.reg"
+    target = "reco.penalties"
     label = "Regularization"
     help = "A stronger regularization gives less noise and smaller values."
     group = "Solver"
 
         [[form.entries.choices]]
         name = "None"
-
-            [[form.entries.choices.value]]
-            _type = "RegularizedLeastSquares.PositiveRegularization"
-
-                [form.entries.choices.value._value]
+        value = []
         [[form.entries.choices]]
         name = "Weak"
+
+            [[form.entries.choices.value]]
+            _type = "TomographicProblems.L2{Float64}"
+
+                [form.entries.choices.value._value]
+                lambda = 0.001
         [[form.entries.choices]]
         name = "Strong"
 
             [[form.entries.choices.value]]
-            _type = "RegularizedLeastSquares.L2Regularization{Float64}"
+            _type = "TomographicProblems.L2{Float64}"
 
                 [form.entries.choices.value._value]
-                "λ" = 0.1
-            [[form.entries.choices.value]]
-            _type = "RegularizedLeastSquares.PositiveRegularization"
-
-                [form.entries.choices.value._value]
+                lambda = 0.1
     [[form.entries]]
     key = "shape"
     target = "reco.shape"

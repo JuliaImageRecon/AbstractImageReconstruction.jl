@@ -1,6 +1,5 @@
-using CTOperators, ImagePhantoms, CairoMakie, AbstractImageReconstruction, RegularizedLeastSquares, LinearOperatorCollection
+using CTOperators, ImagePhantoms, CairoMakie, AbstractImageReconstruction, TomographicProblems, LinearOperatorCollection
 using Tomograms: axiscoords
-using .OurRadonReco
 function plot_image(figPos, img; title = "", width = 150, height = 150, kwargs...)
   ax = CairoMakie.Axis(figPos[1, 1]; yreversed=true, title, width, height)
   hidedecorations!(ax)

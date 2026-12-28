@@ -10,8 +10,11 @@ LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 LinearOperatorCollection = "a4a2c56f-fead-462a-a3ab-85921a5f2575"
 Literate = "98b081ad-f1c9-55d3-8b20-4c87d4299306"
 Observables = "510215fc-4207-5dde-b226-833fc4488ee2"
-RegularizedLeastSquares = "1e9c538a-f78c-5de5-8ffb-0b6dbe892d23"
 Tomograms = "a558cd07-c343-4fc3-8cfc-66b31d775242"
+TomographicProblems = "b54b7fca-52f0-4877-80a2-d07011eef603"
+
+[sources]
+AbstractImageReconstruction = {path = "/home/niklas/git/CTOperators/dev/AbstractImageReconstruction"}
 
 [compat]
 CTOperators = "0.4"

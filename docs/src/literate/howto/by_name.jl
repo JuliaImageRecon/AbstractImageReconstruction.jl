@@ -6,8 +6,8 @@ include("../../literate/example/example_include_all.jl") #hide
 # argument.
 
 # ## Finding a reconstruction
-# `forms` lists the names with a short description:
-forms(Radon())
+# `RecoForms` lists the names with a short description:
+RecoForms(Radon())
 
 # A form shows the settings, their current values, and their limits or choices. Settings marked as required need a value:
 form = RecoForm(Radon(), "iterative")
@@ -56,13 +56,13 @@ form.plan
 
 # `reconstruct` takes their names as keywords too. A keyword sets the setting of the form if it has one of that name,
 # otherwise all properties of the plan with that name:
-image = reconstruct(Radon(), "iterative", sinograms; settings..., solver = FISTA)
+image = reconstruct(Radon(), "iterative", sinograms; settings..., solver = FISTASpec)
 size(image)
 
 # To set only one of several properties with the same name, name the part of the plan that holds it. Here both calls do the
 # same, because only `reco` has a solver. The results differ slightly, because FISTA estimates its step size from a random
 # start:
-image ≈ reconstruct(Radon(), "iterative", sinograms; settings..., reco = (; solver = FISTA))
+image ≈ reconstruct(Radon(), "iterative", sinograms; settings..., reco = (; solver = FISTASpec))
 
 # [Set Properties](setting.md) describes plans in more detail.
 
