@@ -102,10 +102,10 @@ end
 The forms in the registry of `m`: their names for [`RecoForm`](@ref) and `reconstruct`, labels and help texts.
 """
 function forms(style::AbstractPlanStyle)
-  found = @NamedTuple{name::String, label::String, help::Union{Nothing, String}}[]
+  found = @NamedTuple{name::String, label::String, help::String}[]
   for name in plannames(style)
     form = get(TOML.parsefile(planfile(style, name)), "form", nothing)
-    isnothing(form) || push!(found, (; name, label = get(form, "label", name), help = get(form, "help", nothing)))
+    isnothing(form) || push!(found, (; name, label = get(form, "label", name), help = get(form, "help", "")))
   end
   return found
 end
