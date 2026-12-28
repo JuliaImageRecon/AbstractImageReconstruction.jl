@@ -3,7 +3,7 @@
 ```@docs
 AbstractImageReconstruction.FormEntry
 AbstractImageReconstruction.RecoForm
-AbstractImageReconstruction.forms
+AbstractImageReconstruction.RecoForms
 Base.copy(::RecoForm)
 AbstractImageReconstruction.saveForm
 AbstractImageReconstruction.loadForm

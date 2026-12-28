@@ -300,7 +300,7 @@ entryof(form, key) = AIR.findentry(form, key)
     @test err isa PlanErrors && [e.path for e in err.errors] == ["iterations", "first"]
     # Setting the form takes only its keys
     @test caught(() -> RecoForm(FormMod(), "form"; first = 3)) isa PlanErrors
-    @test forms(FormMod()) == [(name = "form", label = "Test", help = "A form for the tests.")]
+    @test RecoForms(FormMod()) == [(name = "form", label = "Test", help = "A form for the tests.")]
   end
 
   @testset "Constructing" begin

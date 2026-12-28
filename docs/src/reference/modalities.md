@@ -9,7 +9,7 @@ AbstractImageReconstruction.PlanRegistry
 AbstractImageReconstruction.registry
 AbstractImageReconstruction.addplans!
 AbstractImageReconstruction.addmodule!
-AbstractImageReconstruction.plannames
+AbstractImageReconstruction.RecoPlans
 AbstractImageReconstruction.modalityname
 AbstractImageReconstruction.planversion
 AbstractImageReconstruction.options

@@ -11,11 +11,11 @@ m4opcalls(f) = (before = M4_OPCALLS[]; f(); M4_OPCALLS[] - before)
   @testset "Registry" begin
     @test AIR.registry(M4Mod()) === M4_REGISTRY
     @test M4_REGISTRY isa AIR.PlanRegistry
-    names = AIR.plannames(M4Mod())
+    names = AIR.RecoPlans(M4Mod())
     @test issetequal(names, ["direct", "shared"])
     @test all(n -> n isa AbstractString, names)
     # A registry without paths
-    @test isempty(AIR.plannames(M4BaseMod()))
+    @test isempty(AIR.RecoPlans(M4BaseMod()))
   end
 
   @testset "Loading by name and by path" begin
@@ -70,13 +70,13 @@ m4opcalls(f) = (before = M4_OPCALLS[]; f(); M4_OPCALLS[] - before)
     # The last added folder first, the registry's own paths last
     @test RecoPlan(M4Mod(), "shared").scale == 3.0
     @test RecoPlan(M4Mod(), "extra").scale == 5.0
-    names = AIR.plannames(M4Mod())
+    names = AIR.RecoPlans(M4Mod())
     @test issetequal(names, ["direct", "shared", "extra"])
     @test allunique(names)
     # Adding entries for another modality does not change this one
     AIR.addplans!(M4Named(), dir2)
-    @test issetequal(AIR.plannames(M4Named()), ["shared", "extra"])
-    @test issetequal(AIR.plannames(M4Mod()), ["direct", "shared", "extra"])
+    @test issetequal(AIR.RecoPlans(M4Named()), ["shared", "extra"])
+    @test issetequal(AIR.RecoPlans(M4Mod()), ["direct", "shared", "extra"])
   end
 
   @testset "Modules" begin

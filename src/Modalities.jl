@@ -1,4 +1,4 @@
-export AbstractPlanStyle, AbstractModality, PlanRegistry, addplans!, addmodule!, plannames
+export AbstractPlanStyle, AbstractModality, PlanRegistry, addplans!, addmodule!, RecoPlans
 @compat public modality, registry, modalityname, planversion, recovertype, recoverproperty
 
 """
@@ -223,12 +223,12 @@ function addmodule!(m::AbstractPlanStyle, mod::Module)
 end
 
 """
-    plannames(m::AbstractPlanStyle)
+    RecoPlans(m::AbstractPlanStyle)
 
 Return the names of the plans in the folders of the registry of the modality `m`, or of the modality of a caller's
 style `m`, in the order in which they are searched.
 """
-function plannames(m::AbstractPlanStyle)
+function RecoPlans(m::AbstractPlanStyle)
   names = String[]
   for path in lock(() -> copy(registry(m).paths), registry(m).lock)
     isdir(path) || continue
@@ -249,7 +249,7 @@ function planfile(style::AbstractPlanStyle, name::AbstractString)
     isfile(file) && return file
   end
   isfile(name) && return normpath(abspath(name))
-  names = plannames(style)
+  names = RecoPlans(style)
   throw(ArgumentError("no plan `$name` in the registry of $(modalityname(modality(style))) and no file of that name" *
                       (isempty(names) ? "" : "; plans: " * join(map(n -> "`$n`", names), ", "))))
 end

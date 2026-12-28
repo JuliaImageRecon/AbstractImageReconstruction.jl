@@ -132,7 +132,7 @@ the problem. For the tests of packages:
 `@test testplans(Radon())`.
 """
 function testplans(style::AbstractPlanStyle)
-  for name in plannames(style)
+  for name in RecoPlans(style)
     file = planfile(style, name)
     fail(message) = ArgumentError("plan `$name` of $(modalityname(modality(style))) ($file): $message")
     save(io, x) = x isa RecoForm ? saveForm(io, x, style) : savePlan(io, x, style)

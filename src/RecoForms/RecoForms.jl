@@ -1,4 +1,4 @@
-export FormEntry, RecoForm, forms
+export FormEntry, RecoForm, RecoForms
 @compat public getvalue, setvalue!, isactive, choice
 
 # A form is a list of settings of a plan for users who do not know the plan. The values are those of the plan; the form
@@ -97,13 +97,13 @@ function RecoForm(style::AbstractPlanStyle, name::AbstractString; kwargs...)
 end
 
 """
-    forms(m::AbstractModality)
+    RecoForms(m::AbstractModality)
 
 The forms in the registry of `m`: their names for [`RecoForm`](@ref) and `reconstruct`, labels and help texts.
 """
-function forms(style::AbstractPlanStyle)
+function RecoForms(style::AbstractPlanStyle)
   found = @NamedTuple{name::String, label::String, help::String}[]
-  for name in plannames(style)
+  for name in RecoPlans(style)
     form = get(TOML.parsefile(planfile(style, name)), "form", nothing)
     isnothing(form) || push!(found, (; name, label = get(form, "label", name), help = get(form, "help", "")))
   end
