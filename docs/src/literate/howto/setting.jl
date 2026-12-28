@@ -1,6 +1,6 @@
 include("../../literate/example/example_include_all.jl") #hide
 
-# # Setting Properties
+# # Set Properties
 # Properties of a `RecoPlan` are set by name, by path and by keywords. All three check the value against the type of
 # the field and convert it if needed. Errors are `PlanError`s with the path of the property, so that a frontend can
 # show them at the right input.

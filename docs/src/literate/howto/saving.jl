@@ -1,6 +1,6 @@
 include("../../literate/example/example_include_all.jl") #hide
 
-# # Saving and Loading Plans
+# # Save and Load Plans
 # A `RecoPlan` is saved as a TOML file and loaded again. The file holds the structure of the algorithm and the values
 # of its properties, not the binary representation of the algorithm. A plan loaded from a file is built with the
 # keyword constructors of the package, so the file stays usable as long as the keywords do. Plans are saved for a

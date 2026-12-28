@@ -1,11 +1,11 @@
 include("../../literate/example/example_include_all.jl") #hide
 
-# # Forms
+# # Define a Form
 # A `RecoPlan` has every parameter of an algorithm, in the nesting of the code. A `RecoForm` is a list of the settings
-# that matter to a user, with texts that need no knowledge of the code. It is used from scripts and as the base of a
-# graphical interface.
+# that matter to a user, with texts that need no knowledge of the code. [Forms, Plans and Algorithms](../../explanation/layers.md)
+# explains how the two relate.
 
-# ## Defining a form
+# ## Writing the entries
 # A form has a plan and an entry per setting. An entry has a key and the path of the property. Texts, a group, limits and
 # choices are optional:
 plan = RecoPlan(Radon(), "iterative"; frames = collect(1:3), shape = size(images)[1:3], angles, eltype = eltype(sinograms))
@@ -57,30 +57,13 @@ saveForm(stdout, form)
 # `forms(Radon())` lists the forms in the folders of the registry with their labels. `RecoForm(Radon(), name)` loads a
 # form by its name, and `RecoPlan(Radon(), name)` loads the plan of the same file with all its properties.
 
-# ## Reconstructing by name
-# `reconstruct(Radon(), name, data; kwargs...)` takes the keys of the form as keywords. A name that the form does not have
-# is a property of the plan, so the properties that a form leaves out can still be set. Choices are set before the other
-# keywords. A keyword is skipped with a warning if neither the form nor the plan has it, or if its setting does not exist
-# with the current choices. So one set of keywords can serve several forms:
-file = joinpath(mktempdir(), "iterative.toml")
-saveForm(file, form)
-img = reconstruct(Radon(), file, sinograms; iterations = 2, regularization = "Weak", solver = CGNR, averages = 3,
-  preprocessing = "Averages")
-size(img)
+# ## Choosing keys
+# - Use the name of the property as key, unless several properties of the plan have this name or it needs knowledge of the
+#   code. The keywords of `reconstruct` are then the same for the form and the plan.
+# - A key exists once in a form. If properties of the same name need different values, give each one its own key. If they
+#   always have the same value, give one entry several targets.
+# - Limits are a sensible range for a user. What cannot work at all is rejected by the `@validate` block of the parameters,
+#   which also holds for plans.
+# - Leave out what is rarely needed. It can still be set as a property of the plan, see [Reconstruct by Name](by_name.md).
 
-# ## Displaying a form
-# A frontend goes through `form.entries`. The fields of a `FormEntry` hold the texts, the unit, the group, the limits and
-# the choices,
-# and these functions give the state:
-map(form.entries) do entry
-  (entry.label, AbstractImageReconstruction.isactive(form, entry), AbstractImageReconstruction.choice(form, entry),
-   AbstractImageReconstruction.getvalue(form, entry))
-end
-
-# An entry is not active while its target is not part of the plan, for example a setting of an algorithm that is not
-# chosen.
-
-# Data of a frontend, such as the kind of an input, belongs into `form.custom`, in a table named after the frontend and
-# with the keys of the settings. It is saved with the form and not read by the package:
-form = RecoForm(plan, form.entries; form.label, custom = Dict("viewer" => Dict("iterations" => Dict("widget" => "slider"))))
-form.custom["viewer"]["iterations"]["widget"]
+# [Show a Form in a Frontend](frontend.md) uses the texts, groups and units of the entries.

@@ -1,6 +1,6 @@
 include("../../literate/example/example_include_all.jl") #hide
 
-# # Observing and Linking Properties
+# # Observe and Link Properties
 # Each property of a `RecoPlan` has an `Observable` from [Observables.jl](https://github.com/JuliaGizmos/Observables.jl),
 # a container that calls listeners whenever its value changes. A frontend uses them to show a plan and to follow its
 # changes. Links derive the value of a property from other properties, for example a default that depends on the data.
@@ -126,7 +126,7 @@ catch err
 end
 
 # Plan files hold links by the name of their function, so a link saved to a file needs a function with a name, see
-# [Saving and Loading Plans](saving.md).
+# [Save and Load Plans](saving.md).
 
 # ## Clearing and copying
 # `clear!` sets all properties to `missing`, and nested plans are kept and cleared. Each property keeps its

@@ -1,6 +1,6 @@
 include("../../literate/example/example_include_all.jl") #hide
 
-# # Parameter Sweeps
+# # Sweep Parameters
 # When developing or optimizing reconstruction algorithms, it's often useful to systematically explore how different parameter values affect the reconstruction result.
 # Parameter sweeps allow you to iterate over a `RecoPlan` template, generating multiple configurations for systematic exploration.
 # This is particularly useful for:

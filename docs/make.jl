@@ -27,8 +27,8 @@ makedocs(
     authors = "Niklas Hackelberg, Tobias Knopp",
     pages = [
         "Home" => "index.md",
-        "Example: Radon Reconstruction Package" => Any[
-            "Introduction" => "example_intro.md",
+        "Tutorials" => Any[
+            "Example Package" => "example_intro.md",
             "Radon Data" => "generated/example/0_radon_data.md",
             "Interface" => "generated/example/1_interface.md",
             "Direct Reconstruction" => "generated/example/2_direct.md",
@@ -36,20 +36,38 @@ makedocs(
             "Iterative Reconstruction" => "generated/example/4_iterative.md",
             "Iterative Reconstruction Result" => "generated/example/5_iterative_result.md",
         ],
-        "How to" => Any[
-            "Saving and Loading Plans" => "generated/howto/saving.md",
-            "Constructors and State" => "generated/howto/constructors.md",
-            "Setting Properties" => "generated/howto/setting.md",
-            "Forms" => "generated/howto/forms.md",
-            "Observing and Linking Properties" => "generated/howto/observing.md",
-            "Multi-Threading" => "generated/howto/multi_threading.md",
-            "Parameter Sweeps" => "generated/howto/sweeps.md",
-            "Caching Results" => "generated/howto/caching.md",
-            "Registering Plans" => "generated/howto/registering.md",
+        "How-To Guides" => Any[
+            "Reconstruct by Name" => "generated/howto/by_name.md",
+            "Algorithms" => Any[
+                "Validate and Compute State" => "generated/howto/constructors.md",
+                "Run Several Tasks" => "generated/howto/multi_threading.md",
+                "Cache Results" => "generated/howto/caching.md",
+            ],
+            "Plans" => Any[
+                "Set Properties" => "generated/howto/setting.md",
+                "Observe and Link Properties" => "generated/howto/observing.md",
+                "Sweep Parameters" => "generated/howto/sweeps.md",
+            ],
+            "Forms" => Any[
+                "Define a Form" => "generated/howto/forms.md",
+                "Show a Form in a Frontend" => "generated/howto/frontend.md",
+            ],
+            "Files" => Any[
+                "Register Plans and Forms" => "generated/howto/registering.md",
+                "Save and Load Plans" => "generated/howto/saving.md",
+            ],
         ],
-        "API Reference" => "API/api.md",
-        #"Regularization Terms" => "API/regularization.md"],
-
+        "Explanation" => Any[
+            "Forms, Plans and Algorithms" => "explanation/layers.md",
+        ],
+        "Reference" => Any[
+            "Forms" => "reference/forms.md",
+            "Plans" => "reference/plans.md",
+            "Algorithms and Running" => "reference/algorithms.md",
+            "Macros" => "reference/macros.md",
+            "Caching" => "reference/caching.md",
+            "Modalities and Files" => "reference/modalities.md",
+        ],
     ],
     pagesonly = true,
     checkdocs = :none,

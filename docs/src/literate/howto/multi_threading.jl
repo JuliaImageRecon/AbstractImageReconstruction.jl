@@ -1,6 +1,6 @@
 include("../../literate/example/example_include_all.jl") #hide
 
-# # Multi-Threading
+# # Run Several Tasks
 # `AbstractImageReconstruction` runs the calls on one algorithm one at a time. `reconstruct` waits until the algorithm is free.
 # The motivation behind this choice is that the nature of computations within an algorithm heavily impacts if multi-threading is beneficial or not.
 # For example, consider a GPU-accelerated reconstruction. There it might be faster to sequentially process all images on the GPU instead of processing them in parallel. Or consider the preprocessing step of the Radon example where we average our data. If we were to extend our algorithm to read sinograms from a file, it might be inefficient to partially read and average frames from the file in parallel.

@@ -1,10 +1,10 @@
 include("../../literate/example/example_include_all.jl") #hide
 
-# # Caching Results
+# # Cache Results
 
 # Results that are expensive to compute from the settings, such as the projector of the iterative Radon reconstruction
 # or a system matrix loaded from a file, can be cached. A cache keeps them across runs and constructions of algorithms,
-# while a state field (see [Constructors and State](constructors.md)) holds data of one algorithm. The `@cached` macro
+# while a state field (see [Validate and Compute State](constructors.md)) holds data of one algorithm. The `@cached` macro
 # declares a cache for a step or for a single call. A sweep over a solver parameter then reuses the operator.
 
 # ## Caching a call

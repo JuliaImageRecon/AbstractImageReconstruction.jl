@@ -1,5 +1,5 @@
 include("../../literate/example/example_include_all.jl") #hide
-# # Constructors and State
+# # Validate and Compute State
 
 # The `@reconstruction` macro generates a keyword constructor and a positional constructor over the fields of an
 # algorithm. An algorithm is ready to use once it is constructed, directly or with `build` from a `RecoPlan`, which
@@ -104,7 +104,7 @@ typeof(algo)
 # ## Caching state
 
 # `initstate` runs with the cache stores of the new algorithm in scope, so cached steps and calls in it keep expensive
-# results across constructions (see [Caching Results](caching.md)). With the scope `:shared`, the algorithms
+# results across constructions (see [Cache Results](caching.md)). With the scope `:shared`, the algorithms
 # constructed in one `withcaches` context reuse the result:
 
 expensiveoperator(n) = ones(n, n)

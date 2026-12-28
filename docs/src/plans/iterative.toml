@@ -9,12 +9,81 @@ _type = "OurRadonReco.IterativeRadonAlgorithm"
 
     [plan.reco]
     _type = "OurRadonReco.IterativeRadonReconstructionParameters"
+    eltype = "Float32"
     iterations = 20
     solver = "RegularizedLeastSquares.CGNR"
 
         [[plan.reco.reg]]
         _type = "RegularizedLeastSquares.L2Regularization{Float64}"
-        _value = { "λ" = 0.001 }
+
+            [plan.reco.reg._value]
+            "λ" = 0.001
         [[plan.reco.reg]]
         _type = "RegularizedLeastSquares.PositiveRegularization"
-        _value = {}
+
+            [plan.reco.reg._value]
+
+[form]
+label = "Iterative reconstruction"
+help = "Fits the image to the data step by step. Slower than the filtered back projection, with sharper edges."
+
+    [[form.entries]]
+    key = "iterations"
+    target = "reco.iterations"
+    label = "Iterations"
+    help = "More iterations give a sharper image with more noise."
+    group = "Solver"
+    limits = [1, 100]
+    [[form.entries]]
+    key = "regularization"
+    target = "reco.reg"
+    label = "Regularization"
+    help = "A stronger regularization gives less noise and smaller values."
+    group = "Solver"
+
+        [[form.entries.choices]]
+        name = "None"
+
+            [[form.entries.choices.value]]
+            _type = "RegularizedLeastSquares.PositiveRegularization"
+
+                [form.entries.choices.value._value]
+        [[form.entries.choices]]
+        name = "Weak"
+        [[form.entries.choices]]
+        name = "Strong"
+
+            [[form.entries.choices.value]]
+            _type = "RegularizedLeastSquares.L2Regularization{Float64}"
+
+                [form.entries.choices.value._value]
+                "λ" = 0.1
+            [[form.entries.choices.value]]
+            _type = "RegularizedLeastSquares.PositiveRegularization"
+
+                [form.entries.choices.value._value]
+    [[form.entries]]
+    key = "shape"
+    target = "reco.shape"
+    label = "Image size"
+    group = "Image"
+    unit = "voxels"
+    [[form.entries]]
+    key = "frames"
+    target = "pre.frames"
+    label = "Frames"
+    help = "The frames of the measurement to reconstruct, all if empty."
+    group = "Data"
+    [[form.entries]]
+    key = "averages"
+    target = "pre.numAverages"
+    label = "Averaged frames"
+    help = "This many frames are averaged into one. Averages reduce noise and blur motion."
+    group = "Data"
+    limits = [1, 10]
+    [[form.entries]]
+    key = "angles"
+    target = "reco.angles"
+    label = "Angles of the views"
+    group = "Data"
+    unit = "rad"

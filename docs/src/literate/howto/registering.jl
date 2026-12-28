@@ -1,6 +1,6 @@
 include("../../literate/example/example_include_all.jl") #hide
 
-# # Registering Plans
+# # Register Plans and Forms
 # A reconstruction package provides ready plans for its algorithms, and users load them by name. The plans and the
 # modules whose types they contain are kept in the registry of the package's modality.
 
@@ -22,7 +22,8 @@ include("../../literate/example/example_include_all.jl") #hide
 # function of `Base`. The name of the modality is written to the files; `modalityname` changes it.
 
 # ## Listing and loading plans
-# `plannames` lists the plans of the registry, the file names without `.toml`:
+# `plannames` lists the plans of the registry, the file names without `.toml`. A plan file can also hold a form, see
+# [Define a Form](forms.md), and `forms` lists only these files:
 plannames(Radon())
 
 # `RecoPlan(Radon(), name; kwargs...)` loads a plan by its name, or from a path to a file, and sets the keywords with

@@ -1,0 +1,89 @@
+# Forms, Plans and Algorithms
+
+## Going beyond a script
+
+A reconstruction can be written as a script, and for a single experiment that is often enough. The script is harder to
+pass on. Many people who reconstruct images can call a function with other values, but would not write an iterative
+reconstruction with its preprocessing and calibration themselves. To change it, they have to know which lines hold
+settings, which values make sense, and which of them depend on each other. A graphical interface has the same problem: it
+needs a list of settings with texts and limits, not code.
+
+This package lets an author write the reconstruction as freely as in a script, and gives everyone else a short list of
+settings for it. Three layers lead from one to the other: algorithms, plans and forms.
+
+## Writing algorithms as nested steps
+
+**A reconstruction is a program.** The `perform` method of an algorithm is ordinary Julia code. It can pass data through
+one step after the other, but also loop, branch, repeat a step until a result is good enough, or run another algorithm.
+The package defines how an algorithm is called and configured, not what happens inside.
+
+**A step is a type.** The steps are parameters: structs with settings and a method that processes data. Most steps have
+alternatives, and each alternative has its own settings: FISTA has a step size, CGNR has none. As separate types, each
+holds exactly the settings it uses. Someone who needs another alternative defines a type and its method. The algorithm
+calls it like the others, without a change to the package.
+
+**Each step holds its own values.** The same setting can need different values in different places. In magnetic particle
+imaging, for example, several periods of a measurement are often joined before the Fourier transform, while the calibration
+data are already joined. If all settings are in one flat dictionary, there is one entry for the number of periods. The code
+then has to replace the value of the user on the way to the calibration data, which the user does not see. With nested
+steps, both values exist, can be read and are saved. No step changes a setting of another step.
+
+Steps contain steps, and so the settings of an algorithm form a tree. A step also checks its own settings, and can cache
+its own result: another number of iterations does not repeat the preprocessing.
+
+A setting deserves a type of its own if it has alternatives with different settings, if several algorithms use it, or if its
+result is worth caching. Otherwise a field is enough.
+
+## Describing the tree with plans
+
+Constructing such a tree by hand is tedious, and changing one value means constructing it again. A [`RecoPlan`](@ref)
+describes the tree. It can be incomplete, its properties can be changed, observed and linked, and it is saved in a file.
+Users change a prepared plan instead of constructing the tree. [`build`](@ref) turns it into the algorithm.
+
+## Flattening the tree with forms
+
+A plan still has the structure and the names of the code. A [`RecoForm`](@ref) is a flat list of the settings that matter,
+with labels, units, limits and choices that can be understood without the code. A choice can stand for a whole part of the
+tree, such as a solver with its settings.
+
+A form is as easy to use as a flat dictionary, without its problem: it describes settings of the tree and does not replace
+it. Each key says which property it sets, and two values of the same kind have two keys.
+
+```
+ form        keys: iterations, regularization, ...
+   |           sets
+ plan        paths: reco.iterations, reco.reg, ...
+   |           build
+ algorithm   steps with fixed settings
+   |           reconstruct(algorithm, data)
+ image
+```
+
+Each layer works without the one above it. An algorithm can be constructed directly, and a plan needs no form.
+
+## Dividing the responsibilities
+
+| Part | Is responsible for | Leaves to others |
+|:-----|:-------------------|:-----------------|
+| Parameters | Their computation, the check of their settings, their defaults | The other steps |
+| Algorithm | The order of the steps, and what is kept between calls | The details of a step |
+| Plan | Incomplete settings, paths, links, building | Any computation |
+| Form | The settings that are shown, their texts, choices and sensible limits | Whether a combination works |
+| Modality package | Data types, steps, algorithms, plans, forms, and how its own types are saved | Types it does not own |
+| This package | Running, caching, building, files, and collecting errors | Any knowledge of a modality |
+| Script or frontend | The data, the display, and when to reconstruct | The rules for settings |
+
+Some boundaries are less obvious:
+
+- **Setting or data.** Settings are fields, measured data are arguments of [`reconstruct`](@ref). Data that stay the same over
+  many measurements, such as a system matrix, are a setting, so that results computed from them can be kept. Wrong settings
+  are found in building the algorithm, problems with the data in reconstructing.
+- **Check or limit.** The checks of [`@parameter`](@ref) reject what cannot work, for everyone. The limits of a form are a
+  sensible range. A script can go beyond them with the plan.
+- **Setup or run.** What depends only on settings can be computed once, as [state](../generated/howto/constructors.md). What
+  depends on the data is computed by the steps.
+- **Place of a default.** The type has the default if it is right nearly always, the plan file if it belongs to one
+  reconstruction. If it follows from another setting, a [link](../generated/howto/observing.md) derives it.
+
+The layers also differ in what they allow. A key exists once in a form and stands for the same setting every time. A plan
+can have several properties of the same name, and [`setAll!`](@ref) sets all of them.
