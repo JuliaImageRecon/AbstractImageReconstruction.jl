@@ -57,8 +57,13 @@ _type = "FormTypes.FormAlgo"
     _type = "FormTypes.FormCGNR"
     iterations = 5
 
-[form.display]
+[form]
+label = "Test"
+help = "A form for the tests."
+
+[form.custom.viewer]
 title = "Test"
+iterations = { widget = "slider", marks = [1, 25, 50] }
 
 [[form.entries]]
 key = "solver"
@@ -80,8 +85,8 @@ aliases = ["iters"]
 label = "Iterations"
 help = "More iterations take longer."
 target = "solver.iterations"
+group = "Solver"
 limits = [1, 50]
-display = { widget = "slider", marks = [1, 25, 50] }
 
 [[form.entries]]
 key = "regularization"
@@ -117,20 +122,31 @@ target = "grid.fov"
 [[form.entries]]
 key = "voxel"
 label = "Voxel size"
+unit = "mm"
 target = "grid.spacing"
+
+[[form.entries]]
+key = "shape"
+target = "grid.shape"
 """
 write(joinpath(FORM_DIR, "form.toml"), FORM_FILE)
 testform(text = FORM_FILE) = loadForm(IOBuffer(text), FormMod())
 formtext(form) = sprint(io -> saveForm(io, form, FormMod()))
-findkey(form, key) = AIR.findentry(form, key)
+entryof(form, key) = AIR.findentry(form, key)
 
 @testset "RecoForms" begin
   @testset "Values" begin
     form = RecoForm(FormMod(), "form")
-    @test form.display["title"] == "Test"
-    @test form[:iterations] == 5 == form[:iters]
+    @test form.label == "Test" && form.help == "A form for the tests."
+    @test form.custom["viewer"]["iterations"] == Dict("widget" => "slider", "marks" => [1, 25, 50])
+    @test form[:iterations] == 5 == form[:iters] == form.iterations
     form[:iterations] = 6
     @test form.plan.solver.iterations == 6
+    form.iterations = 7
+    @test form.plan.solver.iterations == 7
+    @test_throws ArgumentError form.plan = form.plan
+    # Active settings and the fields
+    @test :iterations in propertynames(form) && :plan in propertynames(form) && !(:weight in propertynames(form))
     # Both targets
     form[:scale] = 2
     @test form.plan.first == form.plan.second == 2.0
@@ -144,15 +160,23 @@ findkey(form, key) = AIR.findentry(form, key)
     end
     err = caught(() -> form[:iteration] = 2)
     @test err isa PlanError && first(err.names) == "iterations"
-    entry = findkey(form, :iterations)
-    @test entry.display == Dict("widget" => "slider", "marks" => [1, 25, 50])
-    @test entry.help == "More iterations take longer."
+    entry = entryof(form, :iterations)
+    @test entry.help == "More iterations take longer." && entry.group == "Solver"
+    @test entryof(form, :voxel).unit == "mm" && entryof(form, :shape).label == "shape"
+    # In words without types
+    cause(key, value) = caught(() -> form[key] = value).cause
+    @test cause(:iterations, "abc") == "Iterations must be a whole number, got \"abc\""
+    @test cause(:iterations, 51) == "Iterations must lie between 1 and 50, got 51"
+    @test cause(:scale, "x") == "Scale must be a number, got \"x\""
+    @test cause(:shape, (1, 2, 3)) == "shape must be 2 whole numbers, got (1, 2, 3)"
+    @test cause(:smoothing, 1) == "Smoothing must be one of \"Hann\", \"None\", got 1"
+    @test cause(:weight, 1) == "Weight does not exist with the current choices"
   end
 
   @testset "Choices" begin
     form = testform()
-    current(key) = AIR.choice(form, findkey(form, key))
-    active(key) = AIR.isactive(form, findkey(form, key))
+    current(key) = AIR.choice(form, entryof(form, key))
+    active(key) = AIR.isactive(form, entryof(form, key))
     # Plain values, by name or as a value; another value is no choice
     @test isnothing(current(:smoothing))
     form[:smoothing] = "None"
@@ -223,9 +247,9 @@ findkey(form, key) = AIR.findentry(form, key)
     setAll!(other; solver = "FISTA", regularization = "Weighted", weight = 2)
     @test form.plan.solver isa RecoPlan{FormCGNR}
     form[:solver] = "FISTA"
-    @test AIR.choice(form, findkey(form, :regularization)) == "None"
+    @test AIR.choice(form, entryof(form, :regularization)) == "None"
     again = copy(other)
-    @test AIR.choice(again, findkey(again, :regularization)) == "Weighted" && again[:weight] == 2.0
+    @test AIR.choice(again, entryof(again, :regularization)) == "Weighted" && again[:weight] == 2.0
   end
 
   @testset "Files" begin
@@ -250,13 +274,14 @@ findkey(form, key) = AIR.findentry(form, key)
     broken(old, new) = caught(() -> testform(replace(FORM_FILE, old => new)))
     err = broken("aliases = [\"iters\"]", "alias = [\"iters\"]")
     @test err isa PlanError && err.path == "form.entries[2].alias"
-    @test broken("label = \"Iterations\"\n", "") isa PlanError
+    @test broken("key = \"iterations\"\n", "") isa PlanError
+    @test broken("key = \"scale\"", "key = \"plan\"") isa PlanError
     @test broken("target = \"solver.iterations\"", "target = \"solver.iteration\"") isa PlanError
     @test broken("aliases = [\"iters\"]", "aliases = [\"solver\"]") isa PlanError
     @test broken("limits = [1, 50]", "limits = [50, 1]") isa PlanError
     @test broken("limits = [1, 50]", "limits = 50") isa PlanError
     @test broken("FormTypes.FormWeight", "FormTypes.Nothing") isa PlanError
-    @test caught(() -> testform(first(split(FORM_FILE, "[form.display]")))) isa PlanError
+    @test caught(() -> testform(first(split(FORM_FILE, "[form]")))) isa PlanError
   end
 
   @testset "Reconstructing by name" begin
@@ -264,8 +289,18 @@ findkey(form, key) = AIR.findentry(form, key)
       @test reconstruct(FormMod(), "form", 1.0; cache) == 5.0
       @test reconstruct(FormMod(), "form", 1.0; cache, solver = "FISTA", iterations = 2, scale = 2) == 4.0
     end
-    # Only the keys of the form
-    @test caught(() -> reconstruct(FormMod(), "form", 1.0; window = :ramp)) isa PlanErrors
+    reco(; kwargs...) = reconstruct(FormMod(), "form", 1.0; kwargs...)
+    # Other names are properties of the plan, in any order with the choices
+    @test reco(; first = 3, step = 0.1, iterations = 2, solver = "FISTA") == 6.0
+    # The key of the form goes before a property of the same name
+    @test reco(; iters = 2, scale = 3, second = 1) == 6.0
+    @test (@test_logs (:warn, r"`iteration` is skipped.*did you mean `iterations`") reco(; iteration = 3)) == 5.0
+    @test (@test_logs (:warn, r"`weight` is skipped: Weight does not exist") reco(; weight = 3)) == 5.0
+    err = caught(() -> reco(; iterations = "x", first = "y", regularization = "None"))
+    @test err isa PlanErrors && [e.path for e in err.errors] == ["iterations", "first"]
+    # Setting the form takes only its keys
+    @test caught(() -> RecoForm(FormMod(), "form"; first = 3)) isa PlanErrors
+    @test forms(FormMod()) == [(name = "form", label = "Test", help = "A form for the tests.")]
   end
 
   @testset "Constructing" begin
@@ -273,12 +308,16 @@ findkey(form, key) = AIR.findentry(form, key)
     @test_throws PlanError RecoForm(plan, [FormEntry(:a, "solver.a"; label = "A")])
     @test_throws ArgumentError RecoForm(plan, [FormEntry(:first; label = "A"), FormEntry(:b, "second"; label = "B",
                                                                                          aliases = [:first])])
-    @test_throws UndefKeywordError FormEntry(:first)
+    @test_throws ArgumentError RecoForm(plan, [FormEntry(:help, "first")])
+    @test FormEntry(:first).label == "first"
     @test_throws ArgumentError FormEntry(:a, ["first", "second"]; label = "A", choices = ["x" => FormCGNR()])
     form = RecoForm(plan, [FormEntry(:solver; label = "Solver", choices = ["Slow" => FormCGNR(iterations = 40)])])
     form[:solver] = "Slow"
     @test build(form).solver.iterations == 40
     text = sprint(show, MIME"text/plain"(), testform())
     @test occursin("iterations = 5", text) && occursin("\"CGNR\"", text) && !occursin("weight =", text)
+    # Settings without a group first
+    @test findfirst("voxel = ", text) < findfirst("\nSolver\n", text) < findfirst("iterations = ", text)
+    @test occursin("Voxel size in mm", text)
   end
 end

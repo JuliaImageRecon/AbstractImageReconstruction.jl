@@ -27,11 +27,11 @@ keys, or as one name and value.
 All keywords are checked before the first one is set: on errors, thrown together as [`PlanErrors`](@ref), nothing
 changes. Listeners are notified once all keywords are set.
 """
-setAll!(plan::RecoPlan; kwargs...) = setkeywords!(plan, keywordpairs(kwargs), true)
-setAll!(plan::RecoPlan, dict::AbstractDict) = setkeywords!(plan, keywordpairs(dict), true)
-setAll!(plan::RecoPlan, name::Symbol, value) = setkeywords!(plan, Pair{Symbol, Any}[name => value], true)
+setAll!(plan::RecoPlan; kwargs...) = setkeywords!(plan, keywordpairs(kwargs))
+setAll!(plan::RecoPlan, dict::AbstractDict) = setkeywords!(plan, keywordpairs(dict))
+setAll!(plan::RecoPlan, name::Symbol, value) = setkeywords!(plan, Pair{Symbol, Any}[name => value])
 
-function setkeywords!(plan::RecoPlan, kws::Vector{Pair{Symbol, Any}}, deep::Bool)
+function setkeywords!(plan::RecoPlan, kws::Vector{Pair{Symbol, Any}}, deep::Bool = true)
   isempty(kws) && return plan
   # Apply the keywords to a copy first, so that an error changes nothing
   trial = copytree(root(plan))

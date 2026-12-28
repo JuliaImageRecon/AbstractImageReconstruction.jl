@@ -1,37 +1,37 @@
-export FormEntry, RecoForm
+export FormEntry, RecoForm, forms
 @compat public getvalue, setvalue!, isactive, choice
 
 # A form is a list of settings of a plan for users who do not know the plan. The values are those of the plan; the form
-# adds keys, texts, limits and choices. How it is displayed is up to other packages.
+# adds keys, texts, limits and choices. A graphical display is up to other packages.
 
 """
-    FormEntry(key, targets = string(key); label, help = nothing, aliases = [], limits = nothing, choices = [],
-              display = Dict())
+    FormEntry(key, targets = string(key); label = string(key), help = nothing, group = nothing, unit = nothing,
+              aliases = [], limits = nothing, choices = [])
 
 A setting of a [`RecoForm`](@ref) with the name `key`.
 
 * `targets` is the path of the property in the plan (see [`getpath`](@ref)), or a vector of paths of properties that
   get the same value
-* `label` and `help` are the texts for a user
+* `label` and `help` are the texts for a user, `unit` is the unit of the value
+* `group` is the heading under which the setting is shown, together with the others of this group
 * `aliases` are other keys for the setting
 * `limits` are the smallest and the largest value of a number, or of the numbers of a tuple or vector
 * `choices` are pairs of a name and a value. A value can be a plan or parameters: choosing it replaces the subplan at
   the target
-* `display` is a dictionary for the package that displays the form. It is saved and loaded with the form and not used
-  otherwise.
 """
 struct FormEntry
   key::Symbol
   targets::Vector{String}
   label::String
   help::Union{Nothing, String}
+  group::Union{Nothing, String}
+  unit::Union{Nothing, String}
   aliases::Vector{Symbol}
   limits::Union{Nothing, Tuple{Real, Real}}
   choices::Vector{Pair{String, Any}}
-  display::Dict{String, Any}
 end
-function FormEntry(key, targets = string(key); label, help = nothing, aliases = Symbol[], limits = nothing,
-                   choices = Pair{String, Any}[], display = Dict{String, Any}())
+function FormEntry(key, targets = string(key); label = string(key), help = nothing, group = nothing, unit = nothing,
+                   aliases = Symbol[], limits = nothing, choices = Pair{String, Any}[])
   targets = targets isa AbstractString ? [targets] : targets
   choices = Pair{String, Any}[name => planvalue(value) for (name, value) in choices]
   isempty(targets) && throw(ArgumentError("the setting `$key` has no target"))
@@ -45,19 +45,25 @@ function FormEntry(key, targets = string(key); label, help = nothing, aliases = 
     throw(ArgumentError("the limits of `$key` are the smallest and the largest value, got $limits"))
   end
   limits = isnothing(limits) ? nothing : Tuple(limits)
-  return FormEntry(Symbol(key), targets, label, help, Symbol[Symbol(a) for a in aliases], limits, choices, display)
+  return FormEntry(Symbol(key), targets, label, help, group, unit, Symbol[Symbol(a) for a in aliases], limits, choices)
 end
 
 """
-    RecoForm(plan::RecoPlan, entries; display = Dict())
+    RecoForm(plan::RecoPlan, entries; label = nothing, help = nothing, custom = Dict())
     RecoForm(m::AbstractModality, name::AbstractString; kwargs...)
 
 A form with the settings `entries`, a vector of [`FormEntry`](@ref), for `plan`. The second method loads the form `name`
 of the registry of `m`, or the form file at the path `name`, with [`loadForm`](@ref) and sets the keywords with
 [`setAll!`](@ref).
 
-`form[key]` returns the value of a setting in the plan, `missing` if it has none, and `form[key] = value` sets it. For a
-setting with choices, the name of a choice sets its value. [`build`](@ref) gives the algorithm.
+`form.key` returns the value of the setting `key` in the plan, `missing` if it has none, and `form.key = value` sets it.
+`form[:key]` does the same for a key in a variable. For a setting with choices, the name of a choice sets its value.
+[`build`](@ref) gives the algorithm.
+
+`form.plan` and `form.entries` are the plan and the entries, `form.label` and `form.help` the texts for a user. The
+dictionary `form.custom` is saved and loaded with the form and not used otherwise. It holds the data of other packages,
+each in a table with a name of its own. In this table, the key of a setting names the data of the setting:
+`form.custom["viewer"]["iterations"]`.
 
 A choice with a plan puts this plan into the tree. The form keeps the plans of all choices, so a plan that is replaced
 has its values again when it is chosen the next time. Settings whose target is not part of the plan are not active, see
@@ -69,23 +75,39 @@ error in a property that the form does not have; `names` then holds the path.
 struct RecoForm
   plan::RecoPlan
   entries::Vector{FormEntry}
-  display::Dict{String, Any}
-  function RecoForm(plan::RecoPlan, entries::Vector{FormEntry}, display::Dict{String, Any})
+  label::Union{Nothing, String}
+  help::Union{Nothing, String}
+  custom::Dict{String, Any}
+  function RecoForm(plan::RecoPlan, entries; label = nothing, help = nothing, custom = Dict{String, Any}())
     keys = reduce(vcat, [[e.key; e.aliases] for e in entries]; init = Symbol[])
     allunique(keys) || throw(ArgumentError("the keys and aliases of a form must be unique, got $(join(keys, ", "))"))
+    reserved = intersect(keys, fieldnames(RecoForm))
+    isempty(reserved) || throw(ArgumentError("`$(first(reserved))` is a field of a form and cannot be a key or alias"))
     for e in entries, target in e.targets
       # Throws the error of the path in the plan
       isnothing(findtarget(plan, entries, target)) && walkpath(plan, parsepath(target))
     end
-    return new(plan, entries, display)
+    return new(plan, collect(FormEntry, entries), label, help, custom)
   end
 end
-RecoForm(plan::RecoPlan, entries; display = Dict{String, Any}()) =
-  RecoForm(plan, collect(FormEntry, entries), Dict{String, Any}(display))
 function RecoForm(style::AbstractPlanStyle, name::AbstractString; kwargs...)
   form = loadForm(planfile(style, name), style)
   isempty(kwargs) || setAll!(form; kwargs...)
   return form
+end
+
+"""
+    forms(m::AbstractModality)
+
+The forms in the registry of `m`: their names for [`RecoForm`](@ref) and `reconstruct`, labels and help texts.
+"""
+function forms(style::AbstractPlanStyle)
+  found = @NamedTuple{name::String, label::String, help::Union{Nothing, String}}[]
+  for name in plannames(style)
+    form = get(TOML.parsefile(planfile(style, name)), "form", nothing)
+    isnothing(form) || push!(found, (; name, label = get(form, "label", name), help = get(form, "help", nothing)))
+  end
+  return found
 end
 
 # The part of `path` below `target`, or `nothing`
@@ -108,8 +130,10 @@ function findtarget(plan::RecoPlan, entries, path::AbstractString)
   return nothing
 end
 
+findkey(form::RecoForm, key) = findfirst(e -> e.key == Symbol(key) || Symbol(key) in e.aliases, form.entries)
+
 function findentry(form::RecoForm, key)
-  i = findfirst(e -> e.key == Symbol(key) || Symbol(key) in e.aliases, form.entries)
+  i = findkey(form, key)
   isnothing(i) || return form.entries[i]
   names = rankednames(Symbol(key), map(e -> e.key, form.entries))
   throw(PlanError(string(key), "the form has no setting `$key`" * availabletext(names), string.(names)))
@@ -130,13 +154,16 @@ isactive(form::RecoForm, e::FormEntry) = !isempty(targets(form, e))
 """
     getvalue(form, entry)
 
-The value of an entry in the plan, `missing` if it has none or if the entry is not active. The same as `form[key]`.
+The value of an entry in the plan, `missing` if it has none or if the entry is not active. The same as `form.key`.
 """
 function getvalue(form::RecoForm, e::FormEntry)
   found = targets(form, e)
   return isempty(found) ? missing : last(first(found))
 end
 Base.getindex(form::RecoForm, key::Symbol) = getvalue(form, findentry(form, key))
+Base.getproperty(form::RecoForm, name::Symbol) = name in fieldnames(RecoForm) ? getfield(form, name) : form[name]
+Base.propertynames(form::RecoForm) =
+  Symbol[(e.key for e in form.entries if isactive(form, e))...; fieldnames(RecoForm)...]
 
 """
     choice(form, entry)
@@ -154,17 +181,22 @@ end
     setvalue!(form, entry, value)
 
 Set the value of an entry in the plan, for the name of a choice the value of this choice. The same as
-`form[key] = value`. An error is a [`PlanError`](@ref) with the key of the entry as path: the entry is not active, the
+`form.key = value`. An error is a [`PlanError`](@ref) with the key of the entry as path: the entry is not active, the
 value is outside of the limits, or the plan rejects it. Nothing changes then.
 """
 function setvalue!(form::RecoForm, e::FormEntry, value)
   value = chosenvalue(e, value)
+  fail(text) = throw(PlanError(string(e.key), "$(e.label) $text"))
+  found = targets(form, e)
+  isempty(found) && fail("does not exist with the current choices")
+  planned = planvalue(value)
+  for (plan, name, _) in found
+    acceptsvalue(plan, name, planned) || fail(expectation(e, type(plan, name), value))
+  end
   if !isnothing(e.limits) && value isa Union{Real, Tuple{Vararg{Real}}, AbstractVector{<:Real}} &&
      !all(x -> e.limits[1] <= x <= e.limits[2], value)
-    throw(PlanError(string(e.key), "the value must lie between $(e.limits[1]) and $(e.limits[2]), got $value"))
+    fail("must lie between $(e.limits[1]) and $(e.limits[2]), got $value")
   end
-  found = targets(form, e)
-  isempty(found) && throw(PlanError(string(e.key), "the setting does not exist with the current choices"))
   try
     update!(form.plan) do changes
       for (i, (plan, name, _)) in enumerate(found)
@@ -181,6 +213,26 @@ function setvalue!(form::RecoForm, e::FormEntry, value)
   return form
 end
 Base.setindex!(form::RecoForm, value, key::Symbol) = (setvalue!(form, findentry(form, key), value); form)
+function Base.setproperty!(form::RecoForm, name::Symbol, value)
+  name in fieldnames(RecoForm) && throw(ArgumentError("the field `$name` of a form cannot be set"))
+  form[name] = value
+  return value
+end
+
+# What a property of type `t` takes, in words for users who do not know types
+function expectation(e::FormEntry, t, value)
+  got = sprint(show, value; context = :limit => true)
+  isempty(e.choices) || return "must be one of " * join(map(c -> repr(first(c)), e.choices), ", ") * ", got $got"
+  t = nonmissingtype(Base.nonnothingtype(t))
+  kind(s) = s <: Integer ? "whole number" : "number"
+  t === Union{} && return "cannot be $got"
+  t <: Bool && return "must be true or false, got $got"
+  t <: Real && return "must be a $(kind(t)), got $got"
+  t <: AbstractString && return "must be a text, got $got"
+  t <: Tuple{Vararg{Real}} && isconcretetype(t) && return "must be $(fieldcount(t)) $(kind(eltype(t)))s, got $got"
+  t <: AbstractVector{<:Real} && return "must be a list of $(kind(eltype(t)))s, got $got"
+  return "cannot be $got"
+end
 
 function chosenvalue(e::FormEntry, value)
   i = value isa AbstractString ? findfirst(c -> first(c) == value, e.choices) : nothing
@@ -214,19 +266,20 @@ Set several settings of a form by their keys or aliases. Choices with plans are 
 the order does not matter. All settings are checked before the first one is set: on errors, thrown together as
 [`PlanErrors`](@ref) with the keys as paths, nothing changes. Unlike for a plan, an unknown key is an error.
 """
-setAll!(form::RecoForm; kwargs...) = setsettings!(form, keywordpairs(kwargs))
-setAll!(form::RecoForm, settings::AbstractDict) = setsettings!(form, keywordpairs(settings))
+setAll!(form::RecoForm; kwargs...) = setsettings!(form, keywordpairs(kwargs), false)
+setAll!(form::RecoForm, settings::AbstractDict) = setsettings!(form, keywordpairs(settings), false)
 
-function setsettings!(form::RecoForm, settings)
+# With `skip`, settings that are not active are skipped with a warning
+function setsettings!(form::RecoForm, settings, skip::Bool)
   for (target, trial) in ((copy(form), true), (form, false))
     errors = PlanError[]
-    applysettings!(target, errors, settings, trial)
+    applysettings!(target, errors, settings, trial, skip)
     isempty(errors) || throw(PlanErrors(errors))
   end
   return form
 end
 
-function applysettings!(form::RecoForm, errors::Vector{PlanError}, settings, trial::Bool)
+function applysettings!(form::RecoForm, errors::Vector{PlanError}, settings, trial::Bool, skip::Bool)
   collecting(f) = try
     f()
   catch err
@@ -249,8 +302,43 @@ function applysettings!(form::RecoForm, errors::Vector{PlanError}, settings, tri
   # Plans before values, outer plans before those within them
   depth(e) = length(parsepath(first(e.targets)))
   sort!(found; by = ((e, value),) -> value isa Union{RecoPlan, PlanTarget} ? depth(e) : typemax(Int))
-  foreach(((e, value),) -> collecting(() -> setvalue!(form, e, value)), found)
+  for (e, value) in found
+    if skip && !isactive(form, e)
+      trial || @warn "The keyword `$(e.key)` is skipped: $(e.label) does not exist with the current choices"
+    else
+      collecting(() -> setvalue!(form, e, value))
+    end
+  end
   return errors
+end
+
+# Set the keywords of `reconstruct`: the keys of the form and, for other names, the properties of the plan. Plans before
+# values, since a plan replaces the values within it. After an error the form can have some of the values.
+function setkeywords!(form::RecoForm, kws::Vector{Pair{Symbol, Any}})
+  errors = PlanError[]
+  collecting(f) = try
+    f()
+  catch err
+    err isa PlanErrors || rethrow()
+    append!(errors, err.errors)
+  end
+  settings = filter(((k, _),) -> !isnothing(findkey(form, k)), kws)
+  others = filter(((k, _),) -> isnothing(findkey(form, k)), kws)
+  givesplan((k, v)) = isplankeyword(chosenvalue(findentry(form, k), v))
+  for plans in (true, false)
+    collecting(() -> setsettings!(form, filter(kw -> givesplan(kw) == plans, settings), true))
+    names = allnames(RecoPlan[form.plan], true)
+    given = filter(((_, v),) -> isplankeyword(v) == plans, others)
+    for (k, _) in given
+      k in names && continue
+      similar = similarnames(k, [map(e -> e.key, form.entries); names])
+      @warn "The keyword `$k` is skipped: neither the form nor its plan has it" *
+            (isempty(similar) ? "" : "; did you mean " * join(map(n -> "`$n`", similar), ", ", " or ") * "?")
+    end
+    collecting(() -> setkeywords!(form.plan, filter(((k, _),) -> k in names, given)))
+  end
+  isempty(errors) || throw(PlanErrors(errors))
+  return form
 end
 
 """
@@ -283,25 +371,35 @@ function Base.copy(form::RecoForm)
     foreach((p, q) -> copies[p] = q, olds, news)
   end
   copied(e) = Pair{String, Any}[name => value isa RecoPlan ? copies[value] : value for (name, value) in e.choices]
-  entries = FormEntry[FormEntry(e.key, e.targets, e.label, e.help, e.aliases, e.limits, copied(e), e.display)
-                      for e in form.entries]
-  return RecoForm(copies[form.plan], entries, form.display)
+  entries = [FormEntry(e.key, e.targets, e.label, e.help, e.group, e.unit, e.aliases, e.limits, copied(e))
+             for e in form.entries]
+  return RecoForm(copies[form.plan], entries; form.label, form.help, form.custom)
 end
 
 Base.show(io::IO, form::RecoForm) =
   print(io, "RecoForm(", join(map(e -> e.key, form.entries), ", "), ")")
 function Base.show(io::IO, ::MIME"text/plain", form::RecoForm)
-  print(io, "RecoForm with ", length(form.entries), " settings")
-  for e in form.entries
-    isactive(form, e) || continue
-    name = choice(form, e)
-    value = getvalue(form, e)
-    text = !isnothing(name) ? repr(name) : ismissing(value) ? "default" : value isa RecoPlan ? "custom" : repr(value)
-    print(io, "\n  ", e.key, " = ", text)
-    muted(io, "  # " * e.label)
-    isnothing(e.limits) || muted(io, ", $(e.limits[1]) to $(e.limits[2])")
-    isempty(e.choices) || muted(io, ": " * join(map(repr, first.(e.choices)), ", "))
+  print(io, "RecoForm")
+  isnothing(form.label) || print(io, " \"", form.label, "\"")
+  print(io, " with ", length(form.entries), " settings")
+  isnothing(form.help) || muted(io, "\n" * form.help)
+  # Settings without a group before the first heading
+  for group in sort!(unique(map(e -> e.group, form.entries)); by = !isnothing)
+    entries = filter(e -> e.group == group && isactive(form, e), form.entries)
+    isnothing(group) || isempty(entries) || printstyled(io, "\n", group; bold = true)
+    foreach(e -> showentry(io, form, e), entries)
   end
+end
+
+function showentry(io::IO, form::RecoForm, e::FormEntry)
+  name = choice(form, e)
+  value = getvalue(form, e)
+  text = !isnothing(name) ? repr(name) : ismissing(value) ? "default" : value isa RecoPlan ? "custom" : repr(value)
+  print(io, "\n  ", e.key, " = ", text)
+  muted(io, "  # " * e.label)
+  isnothing(e.unit) || muted(io, " in " * e.unit)
+  isnothing(e.limits) || muted(io, ", $(e.limits[1]) to $(e.limits[2])")
+  isempty(e.choices) || muted(io, ": " * join(map(repr, first.(e.choices)), ", "))
 end
 
 include("Serialization.jl")

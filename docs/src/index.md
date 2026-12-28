@@ -152,7 +152,8 @@ Save and load plans as TOML files of a modality:
 #### Forms
 
 - Give users a short list of settings with texts, limits and choices, without the tree of the plan
-- Save and load forms with their plans, as a base for scripts and frontends
+- Save, load and list forms with their plans, as a base for scripts and frontends
+- Reconstruct by the name of a form with its settings as keywords
 - See [Forms](generated/howto/forms.md)
 
 #### Constructors and state

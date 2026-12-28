@@ -2,8 +2,8 @@
 
 export saveForm, loadForm
 
-const FORM_KEYS = ("entries", "display")
-const ENTRY_KEYS = ("key", "target", "label", "help", "aliases", "limits", "choices", "display")
+const FORM_KEYS = ("label", "help", "entries", "custom")
+const ENTRY_KEYS = ("key", "target", "label", "help", "group", "unit", "aliases", "limits", "choices")
 const CHOICE_KEYS = ("name", "value")
 
 """
@@ -19,13 +19,16 @@ syntax = 1
 _type = "OurRadonReco.IterativeRadonAlgorithm"
 # ...
 
+[form]
+label = "Iterative reconstruction"
+
 [[form.entries]]
 key = "iterations"
 target = "reco.iterations"      # or a list of paths
 label = "Iterations"
 help = "More iterations give a sharper image with more noise."
+group = "Solver"
 limits = [1, 100]
-display = { widget = "slider" } # for the package that displays the form
 
 [[form.entries]]
 key = "solver"
@@ -38,12 +41,15 @@ label = "Solver"
     [[form.entries.choices]]
     name = "FISTA"
     value = "RegularizedLeastSquares.FISTA"
+
+[form.custom.viewer.iterations] # for the package `viewer`
+widget = "slider"
 ```
 
-- `key`, `target` and `label` are required, the other keys are those of [`FormEntry`](@ref).
+- `key` and `target` are required, the other keys are those of [`FormEntry`](@ref) and [`RecoForm`](@ref).
 - The value of a choice is written like the value of the property at the target; a plan is a table with `_type`. A
   choice without a value has the one that the property has in the plan, or in the plan of a choice of an earlier entry.
-- The tables `display` of entries and `form.display` hold any data.
+- The table `form.custom` holds any data.
 """
 function saveForm(file::AbstractString, form::RecoForm, style::AbstractPlanStyle = planmodality(form.plan))
   text = sprint(io -> saveForm(io, form, style))
@@ -57,11 +63,13 @@ function saveForm(io::IO, form::RecoForm, style::AbstractPlanStyle = planmodalit
     Any[lowerentry(ctx, form, i) for i in eachindex(form.entries)]
   end
   formtable = TomlTable("entries" => entries)
-  isempty(form.display) || (formtable["display"] = form.display)
+  isnothing(form.label) || (formtable["label"] = form.label)
+  isnothing(form.help) || (formtable["help"] = form.help)
+  isempty(form.custom) || (formtable["custom"] = form.custom)
   # The plan first, and the keys of the form in their documented order
   printtable(io, table)
   println(io)
-  order = ("_type", "display", CHOICE_KEYS..., ENTRY_KEYS...)
+  order = ("_type", CHOICE_KEYS..., ENTRY_KEYS..., FORM_KEYS...)
   TOML.print(io, TomlTable("form" => formtable); sorted = true,
              by = k -> (something(findfirst(==(k), order), length(order) + 1), k))
   return nothing
@@ -72,12 +80,13 @@ valuetypes(form::RecoForm) = valuetypes(form.plan)
 
 function lowerentry(ctx::PlanContext, form::RecoForm, i::Int)
   e = form.entries[i]
-  table = TomlTable("key" => string(e.key), "label" => e.label,
-                    "target" => length(e.targets) == 1 ? only(e.targets) : e.targets)
+  table = TomlTable("key" => string(e.key), "target" => length(e.targets) == 1 ? only(e.targets) : e.targets)
+  e.label == string(e.key) || (table["label"] = e.label)
   isnothing(e.help) || (table["help"] = e.help)
+  isnothing(e.group) || (table["group"] = e.group)
+  isnothing(e.unit) || (table["unit"] = e.unit)
   isempty(e.aliases) || (table["aliases"] = string.(e.aliases))
   isnothing(e.limits) || (table["limits"] = collect(Any, e.limits))
-  isempty(e.display) || (table["display"] = e.display)
   isempty(e.choices) && return table
   plan, name, current = findtarget(form.plan, view(form.entries, 1:(i - 1)), first(e.targets))
   table["choices"] = map(e.choices) do (choicename, value)
@@ -109,7 +118,8 @@ function loadform(dict::AbstractDict, style::AbstractPlanStyle)
   for (i, raw) in enumerate(table["entries"])
     push!(entries, liftentry(style, version, plan, entries, raw, "form.entries[$i]"))
   end
-  return formerrors(() -> RecoForm(plan, entries; display = get(table, "display", TomlTable())), "form")
+  optional = (Symbol(k) => table[k] for k in ("label", "help", "custom") if haskey(table, k))
+  return formerrors(() -> RecoForm(plan, entries; optional...), "form")
 end
 
 # Errors of the constructors of forms with the path in the file
@@ -135,7 +145,7 @@ function formtable(raw, path, allowed, required)
 end
 
 function liftentry(style, version, plan::RecoPlan, entries, raw, path)
-  table = formtable(raw, path, ENTRY_KEYS, ("key", "target", "label"))
+  table = formtable(raw, path, ENTRY_KEYS, ("key", "target"))
   choices = Pair{String, Any}[]
   rawchoices = get(table, "choices", Any[])
   if !isempty(rawchoices)
@@ -155,8 +165,9 @@ function liftentry(style, version, plan::RecoPlan, entries, raw, path)
       push!(choices, c["name"] => value)
     end
   end
-  optional = (Symbol(k) => table[k] for k in ("help", "aliases", "limits", "display") if haskey(table, k))
-  return formerrors(() -> FormEntry(table["key"], table["target"]; label = table["label"], choices, optional...), path)
+  optional = (Symbol(k) => table[k] for k in ("label", "help", "group", "unit", "aliases", "limits")
+              if haskey(table, k))
+  return formerrors(() -> FormEntry(table["key"], table["target"]; choices, optional...), path)
 end
 
 function liftchoice(style, version, holder::RecoPlan, name::Symbol, raw, path)

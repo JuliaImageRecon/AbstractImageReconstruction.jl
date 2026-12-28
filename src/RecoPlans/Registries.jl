@@ -19,8 +19,11 @@ end
     reconstruct(m::AbstractModality, name::AbstractString, inputs...; cache = false, kwargs...)
 
 Load the plan `name` as [`RecoPlan(m, name)`](@ref RecoPlan(::AbstractPlanStyle, ::AbstractString)) does, set the
-keywords with [`setAll!`](@ref), build it and reconstruct the `inputs` with the algorithm. If the file has a form, the
-keywords are the keys of the form, see [`RecoForm`](@ref).
+keywords with [`setAll!`](@ref), build it and reconstruct the `inputs` with the algorithm.
+
+If the file has a [`RecoForm`](@ref), a keyword is a key of the form or, if the form does not have it, a property of the
+plan. Keywords are skipped with a warning if neither has them, or if a setting does not exist with the current choices,
+so that one set of keywords can serve several forms.
 
 With `cache = true`, the registry of `m` keeps the plan as loaded, with its plan store, by its file and the
 modification time of the file. Each call works on a `copy` of the kept plan, which shares the plan store: results of
@@ -31,7 +34,7 @@ plans.
 function reconstruct(style::AbstractPlanStyle, name::AbstractString, inputs...; cache::Bool = false, kwargs...)
   file = planfile(style, name)
   plan = cache ? copy(keptplan(style, file)) : loadfile(file, style)
-  isempty(kwargs) || setAll!(plan; kwargs...)
+  setkeywords!(plan, keywordpairs(kwargs))
   return reconstruct(build(plan), inputs...)
 end
 
@@ -124,7 +127,8 @@ end
     testplans(m::AbstractModality)
 
 Load every plan of the registry of `m`, save it, load it again and compare the saved files and the types of the
-values. Forms are saved and loaded with their plans. Return `true`, or throw an `ArgumentError` that names the plan and the problem. For the tests of packages:
+values. Forms are saved and loaded with their plans. Return `true`, or throw an `ArgumentError` that names the plan and
+the problem. For the tests of packages:
 `@test testplans(Radon())`.
 """
 function testplans(style::AbstractPlanStyle)

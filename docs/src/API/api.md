@@ -149,6 +149,7 @@ AbstractImageReconstruction.SavedValue
 ```@docs
 AbstractImageReconstruction.FormEntry
 AbstractImageReconstruction.RecoForm
+AbstractImageReconstruction.forms
 Base.copy(::RecoForm)
 AbstractImageReconstruction.saveForm
 AbstractImageReconstruction.loadForm
