@@ -239,6 +239,8 @@ entryof(form, key) = AIR.findentry(form, key)
     # The docstring of the field is the help of an entry without one, and not saved
     @test entryof(form, :step).help == "Size of a step." && !occursin("Size of a step.", formtext(form))
     @test isnothing(entryof(form, :regularization).help)
+    # and printed in place of a missing label
+    @test occursin("step = 0.1  # Size of a step\n", repr("text/plain", form))
     # Choices within a choice
     @test current(:regularization) == "None" && !active(:weight)
     form[:regularization] = "Weighted"

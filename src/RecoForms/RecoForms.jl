@@ -634,7 +634,9 @@ function showentry(io::IO, form::RecoForm, e::FormEntry, level::Int)
   text = !isnothing(name) ? repr(name) : ismissing(value) ? missingtext(form, e) :
          value isa RecoPlan ? "custom" : repr(value; context = :limit => true)
   print(io, "\n  ", "  "^level, e.key, " = ", text)
-  muted(io, "  # " * e.label)
+  # The first sentence of the help for a setting without a label
+  described = e.label == string(e.key) && !isnothing(e.help)
+  muted(io, "  # " * (described ? first(split(e.help, r"\.(\s|$)")) : e.label))
   isnothing(e.unit) || muted(io, " in " * e.unit)
   isnothing(e.limits) || muted(io, ", $(e.limits[1]) to $(e.limits[2])")
   isempty(e.choices) || muted(io, ": " * join(map(repr, first.(e.choices)), ", "))
