@@ -15,6 +15,9 @@ form = RecoForm(plan, [
   FormEntry(:averages, "pre.numAverages"; label = "Averaged frames", limits = (1, 3)),
 ]; label = "Iterative reconstruction")
 
+# The settings are also the keywords of `reconstruct`. Its keyword `cache` keeps results for later calls, so `cache` cannot be
+# a key. A property of this name gets another one, such as `FormEntry(:solverCache, "solver.cache")`.
+
 # ## Setting values
 # The form holds no values of its own, it reads and writes the plan. The settings are properties of the form, which the
 # REPL completes after `form.` and the tab key:

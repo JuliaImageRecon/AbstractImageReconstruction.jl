@@ -5,6 +5,11 @@ savePlan(joinpath(M4_DIR, "direct.toml"), m4_plan(scale = 1.0), M4Mod())
 savePlan(joinpath(M4_DIR, "shared.toml"), m4_plan(scale = 1.0), M4Mod())
 write(joinpath(M4_DIR, "notes.txt"), "not a plan")
 
+# A parameter with the name of the keyword `cache` of `reconstruct`
+@parameter struct M4CacheSolver <: AbstractM4Solver
+  cache::Int64 = 3
+end
+
 m4opcalls(f) = (before = M4_OPCALLS[]; f(); M4_OPCALLS[] - before)
 
 @testset "Modalities and registries" begin
@@ -181,6 +186,15 @@ m4opcalls(f) = (before = M4_OPCALLS[]; f(); M4_OPCALLS[] - before)
     @test_throws ArgumentError cachesize!(M4Mod(), -1)
     cachesize!(M4Mod(), 3)
     @test calls("other") == 1 && calls("other") == 0
+    # The keyword `cache` is not the property of a plan
+    solver = M4CacheSolver()
+    @test reconstruct(M4Mod(), "kept", 1.0; solver) == 8.0
+    @test_throws "has a property `cache`" reconstruct(M4Mod(), "kept", 1.0; solver, cache = false)
+    @test_throws "has a property `cache`" reconstruct(M4Mod(), "kept", 1.0; solver, cache = true)
+    form = joinpath(M4_DIR, "form.toml")
+    saveForm(form, RecoForm(m4_plan(; scale = 1.0), [FormEntry(:scale)]), M4Mod())
+    @test reconstruct(M4Mod(), "form", 1.0; solver, cache = false) == 2.0
+    rm(form)
     AIR.emptycaches!(M4Mod())
     @test PlanRegistry().plans.maxsize == 3 && PlanRegistry(; maxplans = 5).plans.maxsize == 5
     rm(file)

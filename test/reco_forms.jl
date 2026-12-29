@@ -376,6 +376,9 @@ entryof(form, key) = AIR.findentry(form, key)
     @test_throws ArgumentError RecoForm(plan, [FormEntry(:solver; choices = ["A" => nested(:solver)])])
     @test_throws ArgumentError RecoForm(plan, [solver, FormEntry(:m, "solver.iterations")])
     @test FormEntry(:first).label == "first"
+    # The keyword of `reconstruct`
+    @test_throws "`cache`" FormEntry(:cache, "first")
+    @test_throws "`cache`" FormEntry("first"; aliases = ["cache"])
     @test_throws ArgumentError FormEntry(:a, ["first", "second"]; label = "A", choices = ["x" => FormCGNR()])
     # A wrong name for a property that takes any value
     form = RecoForm(RecoPlan(testform()), [FormEntry(:size, "grid.fov"; choices = ["Small" => (1, 1)])])

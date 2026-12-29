@@ -32,12 +32,19 @@ Each call works on a `copy` of the kept plan, which shares the plan store: resul
 is loaded again. The results stay in memory, also that of a GPU, until the plan is dropped: the registry keeps the 3
 most recently used plans, or the number set with [`cachesize!(m, n)`](@ref cachesize!(::AbstractPlanStyle, ::Integer)),
 and [`emptycaches!(m)`](@ref emptycaches!(::AbstractPlanStyle)) drops all. With `cache = false`, the call neither uses nor
-keeps a plan.
+keeps a plan. A property of the plan with the name `cache` cannot be set by this keyword: set it on a plan loaded with
+`RecoPlan`.
 """
-function reconstruct(style::AbstractPlanStyle, name::AbstractString, inputs...; cache::Bool = true, kwargs...)
+function reconstruct(style::AbstractPlanStyle, name::AbstractString, inputs...; cache::Union{Nothing, Bool} = nothing, kwargs...)
   file = planfile(style, name)
-  plan = cache ? copy(keptplan(style, file)) : loadfile(file, style)
+  plan = something(cache, true) ? copy(keptplan(style, file)) : loadfile(file, style)
   setkeywords!(plan, keywordpairs(kwargs))
+  # In a form, the property has another key
+  if !isnothing(cache) && plan isa RecoPlan && :cache in allnames(RecoPlan[plan], true)
+    throw(ArgumentError("the plan `$name` has a property `cache`, but the keyword `cache` of `reconstruct` keeps results " *
+                        "for later calls; load the plan with `RecoPlan`, set its property and reconstruct with " *
+                        "`build(plan)`"))
+  end
   return reconstruct(build(plan), inputs...)
 end
 

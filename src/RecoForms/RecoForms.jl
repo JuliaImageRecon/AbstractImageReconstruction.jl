@@ -9,7 +9,8 @@ export FormEntry, RecoForm, RecoForms
     FormEntry(key, targets = string(key); label = string(key), help = nothing, group = nothing, unit = nothing,
               aliases = [], limits = nothing, choices = [])
 
-A setting of a [`RecoForm`](@ref) with the name `key`.
+A setting of a [`RecoForm`](@ref) with the name `key`. The name `cache` is not allowed: it is a keyword of `reconstruct`
+itself. A property `cache` of the plan gets another key, such as `FormEntry(:solverCache, "solver.cache")`.
 
 * `targets` is the path of the property in the plan (see [`getpath`](@ref)), or a vector of paths of properties that
   get the same value
@@ -44,6 +45,10 @@ struct FormEntry
 end
 function FormEntry(key, targets = string(key); label = string(key), help = nothing, group = nothing, unit = nothing,
                    aliases = Symbol[], limits = nothing, choices = [])
+  if any(k -> Symbol(k) === :cache, Any[key; aliases])
+    throw(ArgumentError("a setting cannot have the key or alias `cache`, a keyword of `reconstruct` that keeps results " *
+                        "for later calls; use another key, such as `solverCache`"))
+  end
   targets = targets isa AbstractString ? [targets] : targets
   for (name, _) in choices
     name isa Union{AbstractString, Symbol, Integer} ||
