@@ -242,6 +242,16 @@ function _build_validation_method(spec::StructSpec)
   )
 end
 
+# The value of a field for the positional constructor. That of a type with type parameters does not convert its arguments,
+# so the fields without type parameters are converted here.
+function _build_fieldvalue(spec::StructSpec, field::FieldSpec)
+  params = [Meta.isexpr(p, (:<:, :>:)) ? p.args[1] : p for p in spec.type_params]
+  if isempty(params) || field.type === notspecified || any(p -> mentions(field.type, p), params)
+    return field.name
+  end
+  return :($Base.convert($(field.type), $(field.name)))
+end
+
 # With `prevalidate`, the `@validate` block checks the fields before construction instead of `validate!` after it, so
 # that an algorithm does not compute its state from invalid fields
 function _build_kwarg_constructor(spec::StructSpec; prevalidate::Bool = false)
@@ -250,6 +260,7 @@ function _build_kwarg_constructor(spec::StructSpec; prevalidate::Bool = false)
   isempty(fields) && return :()
   kwargs = [kw(field) for field in fields]
   names = [field.name for field in fields]
+  values = [_build_fieldvalue(spec, field) for field in fields]
   if prevalidate && !isnothing(spec.validate_body)
     bindings = Expr(:block, (:($name = $name) for name in names)...)
     before, after = Expr(:let, bindings, _build_checks(spec)), :()
@@ -259,7 +270,7 @@ function _build_kwarg_constructor(spec::StructSpec; prevalidate::Bool = false)
   return :(
     function $(spec.name)(; $(kwargs...))
       $before
-      _value = $(spec.name)($(names...))
+      _value = $(spec.name)($(values...))
       $after
       return _value
     end

@@ -64,7 +64,7 @@ form.preprocessing = "Sliding"
 form
 
 # The plan behind the form has another step now, and `build` would give another algorithm:
-form.plan.pre
+RecoPlan(form).pre
 
 # The replaced tree keeps its values until it is chosen again:
 form.preprocessing = "Groups of frames"

@@ -64,13 +64,13 @@ widget = "slider"
 - A choice with a plan is a form and has the keys of a form: `label`, `help`, `entries` and `custom`.
 - The table `form.custom` holds any data.
 """
-function saveForm(file::AbstractString, form::RecoForm, style::AbstractPlanStyle = planmodality(form.plan))
+function saveForm(file::AbstractString, form::RecoForm, style::AbstractPlanStyle = planmodality(RecoPlan(form)))
   text = sprint(io -> saveForm(io, form, style))
   write(file, text)
   return nothing
 end
-function saveForm(io::IO, form::RecoForm, style::AbstractPlanStyle = planmodality(form.plan))
-  table = plantable(form.plan, style)
+function saveForm(io::IO, form::RecoForm, style::AbstractPlanStyle = planmodality(RecoPlan(form)))
+  table = plantable(RecoPlan(form), style)
   ctx = PlanContext(style)
   formtable = with(() -> lowerform!(TomlTable(), ctx, form), PLANCONTEXT => ctx)
   # The plan first, and the keys of the form in their documented order
@@ -83,14 +83,14 @@ function saveForm(io::IO, form::RecoForm, style::AbstractPlanStyle = planmodalit
 end
 
 # For `testplans`
-valuetypes(form::RecoForm) = valuetypes(form.plan)
+valuetypes(form::RecoForm) = valuetypes(RecoPlan(form))
 
 # Write the entries and texts of a form to `table`
 function lowerform!(table::AbstractDict, ctx::PlanContext, form::RecoForm)
-  table["entries"] = Any[lowerentry(ctx, form, e) for e in form.entries]
-  isnothing(form.label) || (table["label"] = form.label)
-  isnothing(form.help) || (table["help"] = form.help)
-  isempty(form.custom) || (table["custom"] = form.custom)
+  table["entries"] = Any[lowerentry(ctx, form, e) for e in formentries(form)]
+  isnothing(label(form)) || (table["label"] = label(form))
+  isnothing(helptext(form)) || (table["help"] = helptext(form))
+  isempty(custom(form)) || (table["custom"] = custom(form))
   return table
 end
 
@@ -103,14 +103,14 @@ function lowerentry(ctx::PlanContext, form::RecoForm, e::FormEntry)
   isempty(e.aliases) || (table["aliases"] = string.(e.aliases))
   isnothing(e.limits) || (table["limits"] = collect(Any, e.limits))
   isempty(e.choices) && return table
-  plan, property, current = walkpath(form.plan, parsepath(first(e.targets)))
+  plan, property, current = walkpath(RecoPlan(form), parsepath(first(e.targets)))
   table["choices"] = map(e.choices) do (name, value)
     c = TomlTable("name" => name)
     at_choice = at(ctx, "form.$(e.key).$name")
     if value isa RecoForm
-      value.plan === current || (c["value"] = lowerplan(at_choice, value.plan))
+      RecoPlan(value) === current || (c["value"] = lowerplan(at_choice, RecoPlan(value)))
       lowerform!(c, at_choice, value)
-      isempty(value.entries) && delete!(c, "entries")
+      isempty(formentries(value)) && delete!(c, "entries")
     elseif value !== current
       c["value"] = lowervalue(at_choice, type(plan, property), value)
     end

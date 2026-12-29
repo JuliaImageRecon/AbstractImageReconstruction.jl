@@ -144,19 +144,20 @@ entryof(form, key) = AIR.findentry(form, key)
 @testset "RecoForms" begin
   @testset "Values" begin
     form = RecoForm(FormMod(), "form")
-    @test form.label == "Test" && form.help == "A form for the tests."
-    @test form.custom["viewer"]["iterations"] == Dict("widget" => "slider", "marks" => [1, 25, 50])
+    @test AIR.label(form) == "Test" && AIR.helptext(form) == "A form for the tests."
+    @test AIR.custom(form)["viewer"]["iterations"] == Dict("widget" => "slider", "marks" => [1, 25, 50])
     @test form[:iterations] == 5 == form[:iters] == form.iterations
     form[:iterations] = 6
-    @test form.plan.solver.iterations == 6
+    @test RecoPlan(form).solver.iterations == 6
     form.iterations = 7
-    @test form.plan.solver.iterations == 7
-    @test_throws ArgumentError form.plan = form.plan
-    # Active settings and the fields
-    @test :iterations in propertynames(form) && :plan in propertynames(form) && !(:weight in propertynames(form))
+    @test RecoPlan(form).solver.iterations == 7
+    # The properties are the active settings, so the names of the fields can be keys
+    @test propertynames(form) == keys(form) && :iterations in keys(form) && !(:weight in keys(form))
+    @test_throws PlanError form.plan
+    @test RecoForm(RecoPlan(testform()), [FormEntry(:label, "solver.iterations")]).label == RecoPlan(testform()).solver.iterations
     # Both targets
     form[:scale] = 2
-    @test form.plan.first == form.plan.second == 2.0
+    @test RecoPlan(form).first == RecoPlan(form).second == 2.0
     @test ismissing(form[:size])
     # Errors name the key and change nothing
     for (key, value) in ((:iterations, 51), (:iterations, 2.5), (:scale, "x"))
@@ -187,7 +188,7 @@ entryof(form, key) = AIR.findentry(form, key)
     # Plain values, by name or as a value; another value is no choice
     @test isnothing(current(:smoothing))
     form[:smoothing] = "None"
-    @test form.plan.window == :ramp && current(:smoothing) == "None"
+    @test RecoPlan(form).window == :ramp && current(:smoothing) == "None"
     form[:smoothing] = :hann
     @test current(:smoothing) == "Hann"
     form[:smoothing] = :cosine
@@ -198,7 +199,7 @@ entryof(form, key) = AIR.findentry(form, key)
     @test eltype(collect(form)) == FormEntry && [e.key for e in form] == keys(form) && length(form) == length(keys(form))
     @test haskey(form, :iters) && Dict(pairs(form))[:iterations] == 5
     form[:solver] = "FISTA"
-    @test form.plan.solver isa RecoPlan{FormFISTA} && active(:step)
+    @test RecoPlan(form).solver isa RecoPlan{FormFISTA} && active(:step)
     @test entryof(form, :iterations).label == "Steps"
     @test caught(() -> form[:iterations] = 45).cause == "Steps must lie between 2 and 40, got 45"
     # The same key is the same setting: a value that was set is kept
@@ -211,7 +212,7 @@ entryof(form, key) = AIR.findentry(form, key)
     form[:solver] = "FISTA"
     @test form[:iterations] == 31
     # or it was not set
-    form.plan.solver.iterations = missing
+    RecoPlan(form).solver.iterations = missing
     form[:solver] = "CGNR"
     @test form[:iterations] == 1
     # Values with a key of their own are there when chosen again
@@ -232,7 +233,7 @@ entryof(form, key) = AIR.findentry(form, key)
     err = caught(() -> form[:weight] = 1)
     @test err isa PlanError && err.path == "weight"
     # A plan that is no choice has no settings
-    form.plan.solver = FormFISTA(iterations = 2)
+    RecoPlan(form).solver = FormFISTA(iterations = 2)
     @test isnothing(current(:solver)) && !active(:iterations) && ismissing(form[:iterations])
   end
 
@@ -240,7 +241,7 @@ entryof(form, key) = AIR.findentry(form, key)
     form = testform()
     # In any order, values within choices that the call makes
     setAll!(form; weight = 4, iters = 9, regularization = "Weighted", solver = "FISTA")
-    @test form.plan.solver.weight.value == 4.0 && form.plan.solver.iterations == 9
+    @test RecoPlan(form).solver.weight.value == 4.0 && RecoPlan(form).solver.iterations == 9
     before = formtext(form)
     err = caught(() -> setAll!(form; iterations = 100, solver = "CGNR", scale = "x", unknown = 1, smoothing = "None"))
     @test err isa PlanErrors
@@ -249,20 +250,20 @@ entryof(form, key) = AIR.findentry(form, key)
     @test caught(() -> setAll!(form; iterations = 3, iters = 4)) isa PlanErrors
     # The new choice decides which entry a key belongs to
     setAll!(form; iterations = 40, solver = "FISTA")
-    @test form.plan.solver.iterations == 40
+    @test RecoPlan(form).solver.iterations == 40
     @test only(caught(() -> setAll!(form; iterations = 45, solver = "FISTA")).errors).cause ==
           "Steps must lie between 2 and 40, got 45"
     # A dictionary, and a plan as value
     plan = RecoPlan(FormCGNR; iterations = 3)
     setAll!(form, Dict("solver" => plan))
-    @test form.plan.solver === plan
+    @test RecoPlan(form).solver === plan
   end
 
   @testset "Building" begin
     form = testform()
     @test build(form) isa FormAlgo
     setAll!(form; size = (1, 1), voxel = (1, 1), iterations = 13)
-    form.plan.grid.origin = 1
+    RecoPlan(form).grid.origin = 1
     err = caught(() -> build(form))
     @test err isa PlanErrors
     paths = [e.path => e.names for e in err.errors]
@@ -276,7 +277,7 @@ entryof(form, key) = AIR.findentry(form, key)
     form = testform()
     other = copy(form)
     setAll!(other; solver = "FISTA", regularization = "Weighted", weight = 2)
-    @test form.plan.solver isa RecoPlan{FormCGNR}
+    @test RecoPlan(form).solver isa RecoPlan{FormCGNR}
     form[:solver] = "FISTA"
     @test AIR.choice(form, :regularization) == "None"
     again = copy(other)
@@ -292,7 +293,7 @@ entryof(form, key) = AIR.findentry(form, key)
     @test again[:weight] == 2.0
     again[:solver] = "CGNR"
     @test again[:iterations] == 5
-    @test last(entryof(again, :solver).choices[2]).help == "Needs a step."
+    @test AIR.helptext(last(entryof(again, :solver).choices[2])) == "Needs a step."
     again[:solver] = "FISTA"
     @test again[:weight] == 2.0
     # The plan of a form file
@@ -307,7 +308,6 @@ entryof(form, key) = AIR.findentry(form, key)
     err = broken("aliases = [\"iters\"]", "alias = [\"iters\"]")
     @test err isa PlanError && err.path == "form.entries[1].choices[1].entries[1].alias"
     @test broken("key = \"iterations\"\n", "") isa PlanError
-    @test broken("key = \"scale\"", "key = \"plan\"") isa PlanError
     @test broken("target = \"iterations\"", "target = \"iteration\"") isa PlanError
     @test broken("aliases = [\"iters\"]", "aliases = [\"solver\"]") isa PlanError
     @test broken("limits = [1, 50]", "limits = [50, 1]") isa PlanError
@@ -331,6 +331,8 @@ entryof(form, key) = AIR.findentry(form, key)
     @test reco(; iters = 2, scale = 3, second = 1) == 6.0
     @test (@test_logs (:warn, r"`iteration` is skipped.*did you mean `iterations`") reco(; iteration = 3)) == 5.0
     @test (@test_logs (:warn, r"`weight` is skipped: Weight exists only with solver") reco(; weight = 3)) == 5.0
+    # A solver that is none of the choices takes its own properties
+    @test reco(; solver = FormFISTA(), iterations = 3, scale = 2) == 6.0
     err = caught(() -> reco(; iterations = "x", first = "y", regularization = "None"))
     @test err isa PlanErrors && [e.path for e in err.errors] == ["iterations", "first"]
     # Setting the form takes only its keys
@@ -339,11 +341,10 @@ entryof(form, key) = AIR.findentry(form, key)
   end
 
   @testset "Constructing" begin
-    plan = testform().plan
+    plan = RecoPlan(testform())
     @test_throws PlanError RecoForm(plan, [FormEntry(:a, "solver.a"; label = "A")])
     @test_throws ArgumentError RecoForm(plan, [FormEntry(:first; label = "A"), FormEntry(:b, "second"; label = "B",
                                                                                          aliases = [:first])])
-    @test_throws ArgumentError RecoForm(plan, [FormEntry(:help, "first")])
     # Keys of different choices can exist together, and targets are not in the part that a choice exchanges
     nested(key) = RecoForm(RecoPlan(FormCGNR), [FormEntry(key, "iterations")])
     solver = FormEntry(:solver; choices = ["A" => nested(:n), "B" => nested(:n)])
@@ -354,18 +355,18 @@ entryof(form, key) = AIR.findentry(form, key)
     @test FormEntry(:first).label == "first"
     @test_throws ArgumentError FormEntry(:a, ["first", "second"]; label = "A", choices = ["x" => FormCGNR()])
     # A wrong name for a property that takes any value
-    form = RecoForm(testform().plan, [FormEntry(:size, "grid.fov"; choices = ["Small" => (1, 1)])])
+    form = RecoForm(RecoPlan(testform()), [FormEntry(:size, "grid.fov"; choices = ["Small" => (1, 1)])])
     @test caught(() -> form.size = "Smal").cause == "size must be one of \"Small\", got \"Smal\""
     # Names of choices
     names = [FormEntry(:first; choices = [:low => 0.5, 2 => 20.0])]
-    form = RecoForm(testform().plan, names)
+    form = RecoForm(RecoPlan(testform()), names)
     for (name, value) in ((:low, 0.5), (2, 20.0), ("low", 0.5), (7.0, 7.0))
       form.first = name
       @test form.first == value
     end
     form.first = :low
     @test AIR.choice(form, :first) == "low"
-    form = testform(formtext(RecoForm(form.plan, [FormEntry(:first; choices = [:low => 0.5, 2 => 20.0])])))
+    form = testform(formtext(RecoForm(RecoPlan(form), [FormEntry(:first; choices = [:low => 0.5, 2 => 20.0])])))
     form.first = 2
     @test form.first == 20.0 && AIR.choice(form, :first) === 2
     @test_throws ArgumentError FormEntry(:first; choices = [:low => 0.5, "low" => 1.0])

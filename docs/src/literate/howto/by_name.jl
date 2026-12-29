@@ -66,7 +66,7 @@ size(direct) == size(iterative)
 # A form leaves out settings that are rarely needed. They are properties of the plan behind the form, which shows
 # everything:
 form = RecoForm(Radon(), "iterative"; shape = (32, 32, 32), angles)
-form.plan
+RecoPlan(form)
 
 # `reconstruct` takes their names as keywords too. A keyword sets the setting of the form if it has one of that name,
 # otherwise all properties of the plan with that name:

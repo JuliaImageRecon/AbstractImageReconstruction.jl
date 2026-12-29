@@ -59,6 +59,12 @@ end
 AIR.perform(algo::ConOuter, x) = reconstruct(algo.inner, x) + algo.total
 
 # A custom constructor that computes the state itself
+@parameter struct ConConverted{G} <: AbstractTestParameters
+  grid::G
+  weight::Float64 = 0.5
+  limit::Union{Nothing, Float64} = nothing
+  count::Int = 1
+end
 @reconstruction constructor = false struct ConCustom{T} <: AbstractTestBase
   factor::T
   @state doubled::T
@@ -326,6 +332,14 @@ AIR.initstate(::Type{<:ConValidated}, fields::NamedTuple) = (CON_VALIDATED_STATE
     @test nentries(outer.inner, :con_own) == 1
     build(outerplan)
     @test ticks(:conmodel) == 1
+  end
+
+  @testset "Keywords are converted, also for types with type parameters" begin
+    params = ConConverted(grid = 1:2, weight = 1, limit = 2f0)
+    @test params.weight === 1.0 && params.limit === 2.0
+    @test params.grid === 1:2
+    @test isnothing(ConConverted(grid = 1, limit = nothing).limit)
+    @test_throws InexactError ConConverted(grid = 1, count = 1.5)
   end
 
   @testset "Validation runs before initstate" begin

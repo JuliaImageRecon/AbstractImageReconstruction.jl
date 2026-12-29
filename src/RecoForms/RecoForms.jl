@@ -1,5 +1,5 @@
 export FormEntry, RecoForm, RecoForms
-@compat public choice
+@compat public choice, label, helptext, custom
 
 # A form is a list of settings of a plan for users who do not know the plan. The values are those of the plan; the form
 # adds keys, texts, limits and choices. A choice can be a form with a plan and settings of its own, and choosing it puts
@@ -73,14 +73,14 @@ of the registry of `m`, or the form file at the path `name`, with [`loadForm`](@
 
 `form.key` returns the value of the setting `key` in the plan, `missing` if it has none, and `form.key = value` sets it.
 `form[:key]` does the same for a key in a variable. `keys(form)` and `haskey(form, key)` tell which settings exist with
-the current choices, `pairs(form)` gives them with their values, and iterating over the form gives their entries, each after the entry of its choice. For a setting
-with choices, the name of a choice sets its value.
+the current choices, `pairs(form)` gives them with their values, and iterating over the form gives their entries, each
+after the entry of its choice. For a setting with choices, the name of a choice sets its value.
 [`build`](@ref) gives the algorithm.
 
-`form.plan` and `form.entries` are the plan and the entries, `form.label` and `form.help` the texts for a user. The
-dictionary `form.custom` is saved and loaded with the form and not used otherwise. It holds the data of other packages,
-each in a table with a name of its own. In this table, the key of a setting names the data of the setting:
-`form.custom["viewer"]["iterations"]`.
+`RecoPlan(form)` is the plan. `AbstractImageReconstruction.label` and `AbstractImageReconstruction.helptext` give the texts
+for a user, and `AbstractImageReconstruction.custom` a dictionary that is saved and loaded with the form and not used
+otherwise. It holds the data of other packages, each in a table with a name of its own. In this table, the key of a setting
+names the data of the setting: `AbstractImageReconstruction.custom(form)["viewer"]["iterations"]`.
 
 The choices of an entry can be forms with plans and entries of their own. The entries of the chosen form are active: they
 are settings of this form too. A plan that is replaced by another choice keeps its values until it is chosen again.
@@ -100,11 +100,9 @@ struct RecoForm
   custom::Dict{String, Any}
   function RecoForm(plan::RecoPlan, entries; label = nothing, help = nothing, custom = Dict{String, Any}())
     form = new(plan, collect(FormEntry, entries), label, help, custom)
-    keys = allkeys(form)
-    reserved = intersect(keys, fieldnames(RecoForm))
-    isempty(reserved) || throw(ArgumentError("`$(first(reserved))` is a field of a form and cannot be a key or alias"))
-    exchanged = [(e.key, only(e.targets)) for e in form.entries if any(c -> last(c) isa RecoForm, e.choices)]
-    for e in form.entries, target in e.targets
+    allkeys(form)
+    exchanged = [(e.key, only(e.targets)) for e in formentries(form) if any(c -> last(c) isa RecoForm, e.choices)]
+    for e in formentries(form), target in e.targets
       # Throws the error of the path in the plan
       walkpath(plan, parsepath(target))
       for (key, part) in exchanged
@@ -116,6 +114,34 @@ struct RecoForm
     return form
   end
 end
+# The properties of a form are its settings, so its fields have functions
+"""
+    RecoPlan(form::RecoForm)
+
+The plan of the form, which holds the values of its settings: a change of the plan changes the form and the other way
+around.
+"""
+RecoPlan(form::RecoForm) = getfield(form, :plan)
+formentries(form::RecoForm) = getfield(form, :entries)
+"""
+    label(form::RecoForm)
+
+The name of the form for a user, or `nothing`.
+"""
+label(form::RecoForm) = getfield(form, :label)
+"""
+    helptext(form::RecoForm)
+
+The help text of the form, or `nothing`.
+"""
+helptext(form::RecoForm) = getfield(form, :help)
+"""
+    custom(form::RecoForm)
+
+The dictionary with the data of other packages, which is saved and loaded with the form.
+"""
+custom(form::RecoForm) = getfield(form, :custom)
+
 choicevalue(value) = (value = planvalue(value); value isa RecoPlan ? RecoForm(value, FormEntry[]) : value)
 choicevalue(form::RecoForm) = form
 
@@ -125,7 +151,7 @@ choiceforms(e::FormEntry) = RecoForm[last(c) for c in e.choices if last(c) isa R
 # The keys and aliases of a form and of the forms of its choices
 function allkeys(form::RecoForm)
   keys = Symbol[]
-  for e in form.entries
+  for e in formentries(form)
     own = [e.key; e.aliases]
     nested = unique(reduce(vcat, map(allkeys, choiceforms(e)); init = Symbol[]))
     allunique(own) && isdisjoint(own, nested) && isdisjoint(keys, own) && isdisjoint(keys, nested) ||
@@ -167,8 +193,8 @@ haskeyof(e::FormEntry, key) = e.key == Symbol(key) || Symbol(key) in e.aliases
 # The active entries as tuples with the form that has the entry, the group, which is that of the choice if the entry has
 # none, and the number of choices above the entry in this group
 function activesettings!(found, form::RecoForm, group = nothing, level::Int = 0)
-  for e in form.entries
-    any(target -> !isnothing(walkpath(form.plan, parsepath(target); strict = false)), e.targets) || continue
+  for e in formentries(form)
+    any(target -> !isnothing(walkpath(RecoPlan(form), parsepath(target); strict = false)), e.targets) || continue
     owngroup = something(e.group, Some(group))
     ownlevel = owngroup == group ? level : 0
     push!(found, (form, e, owngroup, ownlevel))
@@ -183,8 +209,8 @@ activesettings(form::RecoForm) = activesettings!(Tuple{RecoForm, FormEntry, Unio
 function chosenform(form::RecoForm, e::FormEntry)
   forms = choiceforms(e)
   isempty(forms) && return nothing
-  found = walkpath(form.plan, parsepath(only(e.targets)); strict = false)
-  i = isnothing(found) ? nothing : findfirst(f -> f.plan === last(found), forms)
+  found = walkpath(RecoPlan(form), parsepath(only(e.targets)); strict = false)
+  i = isnothing(found) ? nothing : findfirst(f -> RecoPlan(f) === last(found), forms)
   return isnothing(i) ? nothing : forms[i]
 end
 
@@ -201,7 +227,7 @@ Base.haskey(form::RecoForm, key) = any(e -> haskeyof(e, key), form)
 # All entries with the key or alias `key`, with the choices that make each one active
 function entrieswith(form::RecoForm, key, choices = String[])
   found = Tuple{FormEntry, Vector{String}}[]
-  for e in form.entries
+  for e in formentries(form)
     haskeyof(e, key) && push!(found, (e, choices))
     for (name, value) in e.choices
       value isa RecoForm && append!(found, entrieswith(value, key, [choices; "$(e.key) = $(repr(name))"]))
@@ -230,7 +256,7 @@ end
 function targets(form::RecoForm, e::FormEntry)
   for (holder, other) in activesettings(form)
     other === e || continue
-    return filter(!isnothing, map(target -> walkpath(holder.plan, parsepath(target); strict = false), e.targets))
+    return filter(!isnothing, map(target -> walkpath(RecoPlan(holder), parsepath(target); strict = false), e.targets))
   end
   return []
 end
@@ -243,9 +269,8 @@ function getvalue(form::RecoForm, e::FormEntry)
   return isempty(found) ? missing : last(first(found))
 end
 Base.getindex(form::RecoForm, key::Symbol) = getvalue(form, findentry(form, key))
-Base.getproperty(form::RecoForm, name::Symbol) = name in fieldnames(RecoForm) ? getfield(form, name) : form[name]
-Base.propertynames(form::RecoForm) =
-  Symbol[keys(form)...; fieldnames(RecoForm)...]
+Base.getproperty(form::RecoForm, name::Symbol) = form[name]
+Base.propertynames(form::RecoForm) = keys(form)
 
 """
     choice(form::RecoForm, key)
@@ -256,7 +281,7 @@ recognized by the plan of the form, not by the values in it.
 choice(form::RecoForm, key) = choice(form, findentry(form, key))
 function choice(form::RecoForm, e::FormEntry)
   value = getvalue(form, e)
-  i = findfirst(c -> last(c) isa RecoForm ? last(c).plan === value : isequal(last(c), value), e.choices)
+  i = findfirst(c -> last(c) isa RecoForm ? RecoPlan(last(c)) === value : isequal(last(c), value), e.choices)
   return isnothing(i) ? nothing : first(e.choices[i])
 end
 
@@ -265,7 +290,7 @@ end
 # values that were set for them.
 function setvalue!(form::RecoForm, e::FormEntry, value)
   value = chosenvalue(e, value)
-  value isa RecoForm && (value = value.plan)
+  value isa RecoForm && (value = RecoPlan(value))
   fail(text) = throw(PlanError(string(e.key), "$(e.label) $text"))
   found = targets(form, e)
   isempty(found) && fail(inactivetext(form, e))
@@ -283,7 +308,7 @@ function setvalue!(form::RecoForm, e::FormEntry, value)
   end
   previous = nestedvalues(form, e)
   try
-    update!(form.plan) do changes
+    update!(RecoPlan(form)) do changes
       for (i, (plan, name, _)) in enumerate(found)
         # A plan can only be at one place of the tree
         v = checkvalue(plan, name, planvalue(i > 1 && value isa RecoPlan ? copytree(value) : value))
@@ -332,7 +357,6 @@ end
 holders(form::RecoForm, e::FormEntry) = [holder for (holder, other) in activesettings(form) if other === e]
 Base.setindex!(form::RecoForm, value, key::Symbol) = (setvalue!(form, findentry(form, key), value); form)
 function Base.setproperty!(form::RecoForm, name::Symbol, value)
-  name in fieldnames(RecoForm) && throw(ArgumentError("the field `$name` of a form cannot be set"))
   form[name] = value
   return value
 end
@@ -383,7 +407,7 @@ function keyof(form::RecoForm, path::AbstractString)
 end
 
 # The path from the root of the plan of a target of a form
-fullpath(form::RecoForm, target::AbstractString) = pathstring(vcat(pathsteps(form.plan), parsepath(target)))
+fullpath(form::RecoForm, target::AbstractString) = pathstring(vcat(pathsteps(RecoPlan(form)), parsepath(target)))
 
 """
     setAll!(form::RecoForm; kwargs...)
@@ -447,8 +471,14 @@ end
 
 givesplan(e::FormEntry, value) = (value = chosenvalue(e, value); value isa RecoForm || isplankeyword(value))
 
+# Whether `key` is one of the choices of an entry with a plan that is none of the choices
+isreplaced(form::RecoForm, key::Symbol) =
+  any(e -> form[e.key] isa RecoPlan && isnothing(choice(form, e)) && any(f -> key in allkeys(f), choiceforms(e)), form)
+
 # Set the keywords of `reconstruct`: the keys of the form and, for other names, the properties of the plan. Plans before
-# values, since a plan replaces the values within it. After an error the form can have some of the values.
+# values, since a plan replaces the values within it. The keys of the choices of a part that was replaced by another plan,
+# such as the iterations of a solver of the user, are properties of this plan too. After an error the form can have some
+# of the values.
 function setkeywords!(form::RecoForm, kws::Vector{Pair{Symbol, Any}})
   errors = PlanError[]
   collecting(f) = try
@@ -458,20 +488,20 @@ function setkeywords!(form::RecoForm, kws::Vector{Pair{Symbol, Any}})
     append!(errors, err.errors)
   end
   known = allkeys(form)
-  settings = filter(((k, _),) -> k in known, kws)
-  others = filter(((k, _),) -> !(k in known), kws)
-  plansetting((k, v)) = any(((e, _),) -> givesplan(e, v), entrieswith(form, k))
+  givesplans((k, v)) = k in known ? any(((e, _),) -> givesplan(e, v), entrieswith(form, k)) : isplankeyword(v)
   for plans in (true, false)
-    collecting(() -> setsettings!(form, filter(kw -> plansetting(kw) == plans, settings), true))
-    names = allnames(RecoPlan[form.plan], true)
-    given = filter(((_, v),) -> isplankeyword(v) == plans, others)
-    for (k, _) in given
+    given = filter(kw -> givesplans(kw) == plans, kws)
+    ofplan((k, _)) = !(k in known) || !plans && !haskey(form, k) && isreplaced(form, k)
+    others = filter(ofplan, given)
+    collecting(() -> setsettings!(form, filter(!ofplan, given), true))
+    names = allnames(RecoPlan[RecoPlan(form)], true)
+    for (k, _) in others
       k in names && continue
       similar = similarnames(k, [known; names])
       @warn "The keyword `$k` is skipped: neither the form nor its plan has it" *
             (isempty(similar) ? "" : "; did you mean " * join(map(n -> "`$n`", similar), ", ", " or ") * "?")
     end
-    collecting(() -> setkeywords!(form.plan, filter(((k, _),) -> k in names, given)))
+    collecting(() -> setkeywords!(RecoPlan(form), filter(((k, _),) -> k in names, others)))
   end
   isempty(errors) || throw(PlanErrors(errors))
   return form
@@ -484,7 +514,7 @@ Build the plan of the form, see [`build`](@ref). The errors have the keys of the
 """
 function build(form::RecoForm)
   try
-    return build(form.plan)
+    return build(RecoPlan(form))
   catch err
     err isa PlanErrors || rethrow()
     throw(PlanErrors(map(e -> formerror(form, e), err.errors)))
@@ -498,7 +528,7 @@ Copy a form with its plan and the forms of its choices, see [`copy`](@ref copy(:
 """
 function Base.copy(form::RecoForm)
   copies = IdDict{RecoPlan, RecoPlan}()
-  for tree in [form.plan; map(root, choiceplans(form))]
+  for tree in [RecoPlan(form); map(root, choiceplans(form))]
     haskey(copies, tree) && continue
     olds, news = RecoPlan[], RecoPlan[]
     foreachplan(p -> push!(olds, p), tree)
@@ -508,25 +538,26 @@ function Base.copy(form::RecoForm)
   return withplans(form, copies)
 end
 choiceplans(form::RecoForm) =
-  RecoPlan[p for e in form.entries for f in choiceforms(e) for p in [f.plan; choiceplans(f)]]
+  RecoPlan[p for e in formentries(form) for f in choiceforms(e) for p in [RecoPlan(f); choiceplans(f)]]
 
 # The form with the plans that `copies` has for its own
 function withplans(form::RecoForm, copies)
   copied(e) = Pair{Any, Any}[name => value isa RecoForm ? withplans(value, copies) : value
                              for (name, value) in e.choices]
-  entries = [FormEntry(e.key, e.targets, e.label, e.help, e.group, e.unit, e.aliases, e.limits, copied(e))
-             for e in form.entries]
-  return RecoForm(copies[form.plan], entries; form.label, form.help, form.custom)
+  copied_entries = [FormEntry(e.key, e.targets, e.label, e.help, e.group, e.unit, e.aliases, e.limits, copied(e))
+                    for e in formentries(form)]
+  return RecoForm(copies[RecoPlan(form)], copied_entries; label = label(form), help = helptext(form),
+                  custom = custom(form))
 end
 
 Base.show(io::IO, form::RecoForm) =
-  print(io, "RecoForm(", join(map(e -> e.key, form.entries), ", "), ")")
+  print(io, "RecoForm(", join(map(e -> e.key, formentries(form)), ", "), ")")
 function Base.show(io::IO, ::MIME"text/plain", form::RecoForm)
   print(io, "RecoForm")
-  isnothing(form.label) || print(io, " \"", form.label, "\"")
+  isnothing(label(form)) || print(io, " \"", label(form), "\"")
   settings = activesettings(form)
   print(io, " with ", length(settings), " settings")
-  isnothing(form.help) || muted(io, "\n" * form.help)
+  isnothing(helptext(form)) || muted(io, "\n" * helptext(form))
   # Settings without a group before the first heading
   for group in sort!(unique(getindex.(settings, 3)); by = !isnothing)
     isnothing(group) || printstyled(io, "\n", group; bold = true)

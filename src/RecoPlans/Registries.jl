@@ -23,7 +23,8 @@ keywords with [`setAll!`](@ref), build it and reconstruct the `inputs` with the 
 
 If the file has a [`RecoForm`](@ref), a keyword is a key of the form or, if the form does not have it, a property of the
 plan. Keywords are skipped with a warning if neither has them, or if a setting does not exist with the current choices,
-so that one set of keywords can serve several forms.
+so that one set of keywords can serve several forms. If a choice of the form is replaced by parameters that are none of the
+choices, their properties are set by keywords as well.
 
 With `cache = true`, the registry of `m` keeps the plan as loaded, with its plan store, by its file and the
 modification time of the file. Each call works on a `copy` of the kept plan, which shares the plan store: results of

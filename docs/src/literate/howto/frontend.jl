@@ -1,5 +1,5 @@
 include("../../literate/example/example_include_all.jl") #hide
-using AbstractImageReconstruction: choice #hide
+using AbstractImageReconstruction: choice, custom, helptext #hide
 
 # # Show a Form in a Frontend
 # A `RecoForm` holds what a graphical interface or a server needs to show the settings of a reconstruction, and it takes the
@@ -25,7 +25,7 @@ listinputs(form)
 # ## Taking input
 # `form[key] = value` sets a value, a choice by its name. An error is a [`PlanError`](@ref) with the key as `path`, and a text
 # for the user as `cause`. The form keeps its old value:
-method, frames, averages = form.entries
+method, averages = (only(entry for entry in form if entry.key == key) for key in (:method, :averages))
 error = try
   form[averages.key] = 1000
 catch err
@@ -49,7 +49,7 @@ end
 # ## Following changes
 # The values are in the plan, so an input follows its setting with a listener on the plan, see
 # [Observe and Link Properties](observing.md):
-on(value -> println("averages: ", value), form.plan, only(averages.targets))
+on(value -> println("averages: ", value), RecoPlan(form), only(averages.targets))
 form.averages = 5;
 
 # ## Following choices
@@ -58,26 +58,25 @@ form.averages = 5;
 form.method = "Back projection"
 listinputs(form)
 
-# A frontend can show what a choice brings before it is made. The value of the choice is a [`RecoForm`](@ref) with a help text
-# and entries:
+# A frontend can show what a choice brings before it is made. The value of the choice is a [`RecoForm`](@ref) with its own
+# settings and a text, `AbstractImageReconstruction.helptext(form)`:
 for (name, value) in method.choices
-  println(name, ": ", value.help, " Settings: ", join((entry.label for entry in value.entries), ", "))
+  println(name, ": ", helptext(value), " Settings: ", join((entry.label for entry in value), ", "))
 end
 
 # ## Adding data for the display
-# Data that only one frontend needs, such as the kind of an input, belong into `form.custom`: in a table with the name of the
-# frontend, and there under the key of the setting. They are saved with the form and not read by the package. In the file:
+# Data that only one frontend needs, such as the kind of an input, belong into the dictionary
+# `AbstractImageReconstruction.custom(form)`: in a table with the name of the frontend, and there under the key of the setting. They are saved with the form and not read by the package. In the file:
 # ```toml
 # [form.custom.viewer.averages]
 # widget = "slider"
 # ```
-form = RecoForm(form.plan, form.entries; form.label, form.help,
-  custom = Dict("viewer" => Dict("averages" => Dict("widget" => "slider"))))
-form.custom["viewer"]["averages"]["widget"]
+custom(form)["viewer"] = Dict("averages" => Dict("widget" => "slider"))
+custom(form)["viewer"]["averages"]["widget"]
 
 # ## Editing the whole plan
-# An expert view edits `form.plan` directly. `propertynames`, [`fielddoc`](@ref AbstractImageReconstruction.fielddoc) and
+# An expert view edits the plan of the form, `RecoPlan(form)`, directly. `propertynames`, [`fielddoc`](@ref AbstractImageReconstruction.fielddoc) and
 # [`options`](@ref) give the properties, their docstrings and the types that fit. Both views stay the same, because the form
 # holds no values of its own:
-form.plan.pre.numAverages = 2
+RecoPlan(form).pre.numAverages = 2
 form.averages
