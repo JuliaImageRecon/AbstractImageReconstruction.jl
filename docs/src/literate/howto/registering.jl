@@ -54,19 +54,25 @@ end
 resize_to_layout!(fig)
 fig
 
-# With `cache = true`, the registry keeps the plan as loaded, together with its plan store, by the file and its
-# modification time. Each call works on a copy of the kept plan, which shares the store: results of `:shared` caches
+# The registry keeps the plan as loaded, together with its plan store, by the file and its modification time. Each call works on a copy of the kept plan, which shares the store: results of `:shared` caches
 # (see the how-to on caching) are reused by the next calls, while the keywords of one call do not carry over to the
 # next. A changed file is loaded again. Results are kept within the `maxsize` of each cache, so calls whose keywords
-# alternate between values that enter a cache key compute again; `cachesize!` on the kept plan's store keeps more.
-image_iter = reconstruct(Radon(), "iterative", sinograms; cache = true, params...,
+# alternate between values that enter a cache key compute again. To keep more results, load the plan with `RecoPlan` and
+# use `cachesize!` on it.
+image_iter = reconstruct(Radon(), "iterative", sinograms; params...,
   iterations = 5)
 nothing #hide
 #-
 RecoPlan(Radon(), "iterative").reco.iterations
 
-# `emptycaches!(Radon())` removes the kept plans with their stores:
+# The results stay in memory, also that of a GPU, as long as the plan is kept. The registry keeps the 3 most recently used
+# plans. `cachesize!` changes this number, the keyword `maxplans` of `PlanRegistry` sets it for a new registry, and
+# `emptycaches!` removes the kept plans with their results. A single call with `cache = false` does not use or keep a plan:
+cachesize!(Radon(), 1)
 emptycaches!(Radon())
+image_iter = reconstruct(Radon(), "iterative", sinograms; cache = false, params..., iterations = 5)
+cachesize!(Radon(), 3)
+nothing #hide
 
 # ## Adding plans and modules
 # Other packages, and users, add folders of plans and modules to a registry, also of a modality they do not own. A

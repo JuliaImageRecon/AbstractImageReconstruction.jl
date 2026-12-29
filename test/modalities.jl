@@ -129,7 +129,7 @@ m4opcalls(f) = (before = M4_OPCALLS[]; f(); M4_OPCALLS[] - before)
     @test reconstruct(M4Mod(), "direct", 1.0; scale = 3.0) == 6.0
     @test reconstruct(M4Mod(), joinpath(M4_DIR, "direct.toml"), 1.0) == 2.0
     # Without cache, each call computes
-    @test m4opcalls(() -> reconstruct(M4Mod(), "direct", 1.0)) == 1
+    @test m4opcalls(() -> reconstruct(M4Mod(), "direct", 1.0; cache = false)) == 1
     @test m4opcalls(() -> reconstruct(M4Mod(), "direct", 1.0; cache = false)) == 1
   end
 
@@ -138,37 +138,53 @@ m4opcalls(f) = (before = M4_OPCALLS[]; f(); M4_OPCALLS[] - before)
     savePlan(file, m4_plan(scale = 1.0), M4Mod())
     setmtime(file, time() - 100)
     AIR.emptycaches!(M4Mod())
-    @test m4opcalls(() -> @test reconstruct(M4Mod(), "kept", 1.0; cache = true) == 2.0) == 1
+    @test m4opcalls(() -> @test reconstruct(M4Mod(), "kept", 1.0) == 2.0) == 1
     # The plan store is reused
-    @test m4opcalls(() -> @test reconstruct(M4Mod(), "kept", 1.0; cache = true) == 2.0) == 0
+    @test m4opcalls(() -> @test reconstruct(M4Mod(), "kept", 1.0) == 2.0) == 0
     # Keywords apply to this call only
-    @test m4opcalls(() -> @test reconstruct(M4Mod(), "kept", 1.0; cache = true, scale = 5.0) == 10.0) == 0
-    @test reconstruct(M4Mod(), "kept", 1.0; cache = true) == 2.0
-    @test m4opcalls(() -> @test reconstruct(M4Mod(), "kept", 1.0; cache = true, numAverages = 3) == 3.0) == 1
-    @test m4opcalls(() -> @test reconstruct(M4Mod(), "kept", 1.0; cache = true) == 2.0) == 0
-    @test m4opcalls(() -> reconstruct(M4Mod(), "kept", 1.0; cache = true, numAverages = 3)) == 0
+    @test m4opcalls(() -> @test reconstruct(M4Mod(), "kept", 1.0; scale = 5.0) == 10.0) == 0
+    @test reconstruct(M4Mod(), "kept", 1.0) == 2.0
+    @test m4opcalls(() -> @test reconstruct(M4Mod(), "kept", 1.0; numAverages = 3) == 3.0) == 1
+    @test m4opcalls(() -> @test reconstruct(M4Mod(), "kept", 1.0) == 2.0) == 0
+    @test m4opcalls(() -> reconstruct(M4Mod(), "kept", 1.0; numAverages = 3)) == 0
     # A call without cache does not use the kept plan
-    @test m4opcalls(() -> reconstruct(M4Mod(), "kept", 1.0)) == 1
+    @test m4opcalls(() -> reconstruct(M4Mod(), "kept", 1.0; cache = false)) == 1
     # Loading by path keeps the same plan as loading by name
-    @test m4opcalls(() -> reconstruct(M4Mod(), file, 1.0; cache = true)) == 0
+    @test m4opcalls(() -> reconstruct(M4Mod(), file, 1.0)) == 0
     # A plan loaded by name is not changed by the kept plan's calls
     @test RecoPlan(M4Mod(), "kept").scale == 1.0
     # A changed file is loaded again
     savePlan(file, m4_plan(scale = 4.0), M4Mod())
     setmtime(file, time())
-    @test m4opcalls(() -> @test reconstruct(M4Mod(), "kept", 1.0; cache = true) == 8.0) == 1
-    @test m4opcalls(() -> @test reconstruct(M4Mod(), "kept", 1.0; cache = true) == 8.0) == 0
+    @test m4opcalls(() -> @test reconstruct(M4Mod(), "kept", 1.0) == 8.0) == 1
+    @test m4opcalls(() -> @test reconstruct(M4Mod(), "kept", 1.0) == 8.0) == 0
     # Emptying
     AIR.emptycaches!(M4Mod())
-    @test m4opcalls(() -> @test reconstruct(M4Mod(), "kept", 1.0; cache = true) == 8.0) == 1
-    @test m4opcalls(() -> reconstruct(M4Mod(), "kept", 1.0; cache = true)) == 0
+    @test m4opcalls(() -> @test reconstruct(M4Mod(), "kept", 1.0) == 8.0) == 1
+    @test m4opcalls(() -> reconstruct(M4Mod(), "kept", 1.0)) == 0
     # Errors of keywords leave the kept plan unchanged
-    @test caught(() -> reconstruct(M4Mod(), "kept", 1.0; cache = true, scale = "high")) isa PlanErrors
-    @test reconstruct(M4Mod(), "kept", 1.0; cache = true) == 8.0
+    @test caught(() -> reconstruct(M4Mod(), "kept", 1.0; scale = "high")) isa PlanErrors
+    @test reconstruct(M4Mod(), "kept", 1.0) == 8.0
     # Several tasks share the kept plan
-    results = fetch.([Threads.@spawn reconstruct(M4Mod(), "kept", Float64(i); cache = true) for i in 1:4])
+    results = fetch.([Threads.@spawn reconstruct(M4Mod(), "kept", Float64(i)) for i in 1:4])
     @test results == [8.0, 16.0, 24.0, 32.0]
+    # The most recently used plans are kept, up to the size set for the modality
+    other = joinpath(M4_DIR, "other.toml")
+    savePlan(other, m4_plan(scale = 1.0), M4Mod())
+    calls(name) = m4opcalls(() -> reconstruct(M4Mod(), name, 1.0))
+    @test calls("other") == 1 && calls("kept") == 0 && calls("other") == 0
+    @test cachesize!(M4Mod(), 1) == 1
+    @test calls("other") == 0 && calls("kept") == 1 && calls("other") == 1
+    # No plans are kept
+    @test cachesize!(M4Mod(), 0) == 0
+    @test calls("other") == 1 && calls("other") == 1
+    @test_throws ArgumentError cachesize!(M4Mod(), -1)
+    cachesize!(M4Mod(), 3)
+    @test calls("other") == 1 && calls("other") == 0
+    AIR.emptycaches!(M4Mod())
+    @test PlanRegistry().plans.maxsize == 3 && PlanRegistry(; maxplans = 5).plans.maxsize == 5
     rm(file)
+    rm(other)
   end
 
   @testset "testplans" begin

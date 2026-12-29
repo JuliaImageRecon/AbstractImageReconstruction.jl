@@ -16,7 +16,7 @@ function RecoPlan(style::AbstractPlanStyle, name::AbstractString; kwargs...)
 end
 
 """
-    reconstruct(m::AbstractModality, name::AbstractString, inputs...; cache = false, kwargs...)
+    reconstruct(m::AbstractModality, name::AbstractString, inputs...; cache = true, kwargs...)
 
 Load the plan `name` as [`RecoPlan(m, name)`](@ref RecoPlan(::AbstractPlanStyle, ::AbstractString)) does, set the
 keywords with [`setAll!`](@ref), build it and reconstruct the `inputs` with the algorithm.
@@ -26,13 +26,15 @@ plan. Keywords are skipped with a warning if neither has them, or if a setting d
 so that one set of keywords can serve several forms. If a choice of the form is replaced by parameters that are none of the
 choices, their properties are set by keywords as well.
 
-With `cache = true`, the registry of `m` keeps the plan as loaded, with its plan store, by its file and the
-modification time of the file. Each call works on a `copy` of the kept plan, which shares the plan store: results of
-`:shared` caches (see [`@cached`](@ref)) are reused by later calls, and the keywords of one call do not carry over to
-the next. A changed file is loaded again. [`emptycaches!(m)`](@ref emptycaches!(::AbstractPlanStyle)) removes the kept
-plans.
+The registry of `m` keeps the plan as loaded, with its plan store, by its file and the modification time of the file.
+Each call works on a `copy` of the kept plan, which shares the plan store: results of `:shared` caches (see
+[`@cached`](@ref)) are reused by later calls, and the keywords of one call do not carry over to the next. A changed file
+is loaded again. The results stay in memory, also that of a GPU, until the plan is dropped: the registry keeps the 3
+most recently used plans, or the number set with [`cachesize!(m, n)`](@ref cachesize!(::AbstractPlanStyle, ::Integer)),
+and [`emptycaches!(m)`](@ref emptycaches!(::AbstractPlanStyle)) drops all. With `cache = false`, the call neither uses nor
+keeps a plan.
 """
-function reconstruct(style::AbstractPlanStyle, name::AbstractString, inputs...; cache::Bool = false, kwargs...)
+function reconstruct(style::AbstractPlanStyle, name::AbstractString, inputs...; cache::Bool = true, kwargs...)
   file = planfile(style, name)
   plan = cache ? copy(keptplan(style, file)) : loadfile(file, style)
   setkeywords!(plan, keywordpairs(kwargs))
@@ -66,13 +68,26 @@ end
 """
     emptycaches!(m::AbstractModality)
 
-Remove all plans that the registry of `m` keeps for `reconstruct(m, name, data; cache = true)`, with their plan
-stores. Return `m`.
+Remove all plans that the registry of `m` keeps for `reconstruct(m, name, data)`, with their plan stores and cached
+results. Return `m`.
 """
 function emptycaches!(style::AbstractPlanStyle)
   r = registry(style)
   lock(() -> empty!(r.plans), r.lock)
   return style
+end
+
+"""
+    cachesize!(m::AbstractModality, n::Integer)
+
+Keep at most `n` plans with their cached results in the registry of `m` for `reconstruct(m, name, data)`. The least
+recently used plans beyond `n` are dropped right away; with `n = 0`, no plans are kept. Return `n`.
+"""
+function cachesize!(style::AbstractPlanStyle, n::Integer)
+  n >= 0 || throw(ArgumentError("the number of kept plans must be nonnegative, got $n"))
+  r = registry(style)
+  lock(() -> resize!(r.plans; maxsize = n), r.lock)
+  return n
 end
 
 """

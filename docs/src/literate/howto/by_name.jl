@@ -17,6 +17,10 @@ form = RecoForm(Radon(), "iterative")
 image = reconstruct(Radon(), "iterative", sinograms; shape = (32, 32, 32), angles, iterations = 10)
 size(image)
 
+# Later calls are faster if the package caches expensive results, such as an operator: they are used again as long as the
+# settings and data they depend on stay the same. They need memory until `emptycaches!(Radon())` is called, see
+# [Register Plans and Forms](registering.md).
+
 # The same can be done step by step, for example to look at the settings before the reconstruction. The REPL completes the
 # settings after `form.` and the tab key:
 form.shape = (32, 32, 32)

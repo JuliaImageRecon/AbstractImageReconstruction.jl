@@ -17,7 +17,12 @@ AbstractImageReconstruction.testplans
 ```
 
 `RecoPlan(m, name)` and `reconstruct(m, name, data)` are documented with [`RecoPlan`](@ref) and
-[`reconstruct`](@ref), `emptycaches!(m)` with [`emptycaches!`](@ref).
+[`reconstruct`](@ref), `emptycaches!(m)` with [`emptycaches!`](@ref) and
+`cachesize!(m, n)` below.
+
+```@docs
+AbstractImageReconstruction.cachesize!(::AbstractPlanStyle, ::Integer)
+```
 
 ## Plan files
 

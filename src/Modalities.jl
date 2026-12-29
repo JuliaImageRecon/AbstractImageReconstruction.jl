@@ -147,7 +147,7 @@ end
 recoverproperty(::AbstractModality, T, name, data, version) = nothing
 
 """
-    PlanRegistry(; paths = String[], modules = Module[])
+    PlanRegistry(; paths = String[], modules = Module[], maxplans = 3)
 
 Plan files and modules of a modality. `paths` are folders with plan files (`.toml`), searched in order; the name of a
 plan is its file name without `.toml`. `modules` are the modules whose types and functions plans may contain, with
@@ -165,18 +165,19 @@ AbstractImageReconstruction.registry(::Radon) = PLANS
 ```
 
 Other packages add their plans and modules in their `__init__` with [`addplans!`](@ref) and [`addmodule!`](@ref). The
-registry also keeps the plans that `reconstruct(m, name, data; cache = true)` loaded, see [`reconstruct`](@ref).
+registry also keeps the `maxplans` most recently used plans of `reconstruct(m, name, data)` with their cached results, see
+[`reconstruct`](@ref); [`cachesize!`](@ref cachesize!(::AbstractPlanStyle, ::Integer)) changes this number.
 """
 struct PlanRegistry
   paths::Vector{String}
   modules::Vector{Module}
-  # Plans loaded by `reconstruct(m, name, ...; cache = true)`: (style, file) => (modification time, plan)
-  plans::Dict{Any, Tuple{Float64, Any}}
+  # Plans loaded by `reconstruct(m, name, ...)`: (style, file) => (modification time, plan)
+  plans::LRU{Any, Tuple{Float64, Any}}
   lock::ReentrantLock
 end
-function PlanRegistry(; paths = String[], modules = Module[])
+function PlanRegistry(; paths = String[], modules = Module[], maxplans::Integer = 3)
   return PlanRegistry(unique(String[normpath(abspath(p)) for p in paths]), unique(collect(Module, modules)),
-                      Dict{Any, Tuple{Float64, Any}}(), ReentrantLock())
+                      LRU{Any, Tuple{Float64, Any}}(maxsize = maxplans), ReentrantLock())
 end
 Base.show(io::IO, r::PlanRegistry) =
   print(io, "PlanRegistry(", length(r.paths), " paths, modules ", join(map(string, r.modules), ", "), ")")
