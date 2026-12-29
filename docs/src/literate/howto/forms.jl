@@ -7,7 +7,7 @@ include("../../literate/example/example_include_all.jl") #hide
 
 # ## Writing the entries
 # A form has a plan and an entry per setting. An entry has a key and the path of the property. Texts, a group, limits and
-# choices are optional:
+# choices are optional. Without a help text, the entry has the docstring of the field, see [`fielddoc`](@ref AbstractImageReconstruction.fielddoc):
 plan = RecoPlan(Radon(), "iterative"; frames = collect(1:3), shape = size(images)[1:3], angles)
 form = RecoForm(plan, [
   FormEntry(:iterations, "reco.iterations"; label = "Iterations", group = "Solver", limits = (1, 50),
@@ -73,8 +73,9 @@ saveForm(stdout, form)
 #   code. The keywords of `reconstruct` are then the same for the form and the plan.
 # - A key stands for one setting. If properties of the same name need different values, give each one its own key. If they
 #   always have the same value, give one entry several targets.
-# - The forms of two choices share a key if it means the same to the user. The value is then kept when the choice changes.
-#   Different keys keep separate values.
+# - The forms of two choices share a key and a label if they mean the same to the user. The value is then kept when the
+#   choice changes. With another key or label the values are separate, for example a parameter `rho` that is a step size
+#   in one method and a penalty in the other.
 # - Limits are a sensible range for a user. What cannot work at all is rejected by the `@validate` block of the parameters,
 #   which also holds for plans.
 # - Leave out what is rarely needed. It can still be set as a property of the plan, see [Reconstruct by Name](by_name.md).

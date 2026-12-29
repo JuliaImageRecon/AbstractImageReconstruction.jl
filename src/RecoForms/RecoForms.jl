@@ -13,7 +13,8 @@ A setting of a [`RecoForm`](@ref) with the name `key`.
 
 * `targets` is the path of the property in the plan (see [`getpath`](@ref)), or a vector of paths of properties that
   get the same value
-* `label` and `help` are the texts for a user, `unit` is the unit of the value
+* `label` and `help` are the texts for a user, `unit` is the unit of the value. In a form, `help` is the docstring of the
+  field at the first target if it is not given (see [`fielddoc`](@ref)); such a text is not saved with the form
 * `group` is the heading under which the setting is shown, together with the others of this group
 * `aliases` are other keys for the setting
 * `limits` are the smallest and the largest value of a number, or of the numbers of a tuple or vector
@@ -99,7 +100,7 @@ struct RecoForm
   help::Union{Nothing, String}
   custom::Dict{String, Any}
   function RecoForm(plan::RecoPlan, entries; label = nothing, help = nothing, custom = Dict{String, Any}())
-    form = new(plan, collect(FormEntry, entries), label, help, custom)
+    form = new(plan, FormEntry[withhelp(plan, e) for e in entries], label, help, custom)
     allkeys(form)
     exchanged = [(e.key, only(e.targets)) for e in formentries(form) if any(c -> last(c) isa RecoForm, e.choices)]
     for e in formentries(form), target in e.targets
@@ -114,6 +115,17 @@ struct RecoForm
     return form
   end
 end
+# The entry with the docstring of its field in the plan as help, if it has no help
+function withhelp(plan::RecoPlan, e::FormEntry)
+  doc = isnothing(e.help) ? targetdoc(plan, e) : nothing
+  return isnothing(doc) ? e : FormEntry(e.key, e.targets, e.label, doc, e.group, e.unit, e.aliases, e.limits, e.choices)
+end
+# The docstring of the field at the first target of an entry, `nothing` for an element of a vector
+function targetdoc(plan::RecoPlan, e::FormEntry)
+  steps = parsepath(first(e.targets))
+  return last(steps) isa Symbol ? fielddoc(plan, steps) : nothing
+end
+
 # The properties of a form are its settings, so its fields have functions
 """
     RecoPlan(form::RecoForm)
@@ -286,8 +298,8 @@ function choice(form::RecoForm, e::FormEntry)
 end
 
 # Set the value of an entry in the plan, for the name of a choice the value of this choice. An error is a `PlanError` with
-# the key as path, and nothing changes then. If the entries of the new choice have keys of the previous one, they get the
-# values that were set for them.
+# the key as path, and nothing changes then. If entries of the new choice have the key and the label of one of the previous
+# choice, they get the value that was set for it.
 function setvalue!(form::RecoForm, e::FormEntry, value)
   value = chosenvalue(e, value)
   value isa RecoForm && (value = RecoPlan(value))
@@ -296,7 +308,8 @@ function setvalue!(form::RecoForm, e::FormEntry, value)
   isempty(found) && fail(inactivetext(form, e))
   # A text that is no choice is a wrong name, also for a property that takes any value
   if value isa AbstractString && !isempty(e.choices) && !any(c -> last(c) isa AbstractString, e.choices)
-    fail(expectation(e, Any, value))
+    (plan, name, _) = first(found)
+    fail(expectation(e, type(plan, name), value))
   end
   planned = planvalue(value)
   for (plan, name, _) in found
@@ -324,26 +337,27 @@ function setvalue!(form::RecoForm, e::FormEntry, value)
   return form
 end
 
-# The values that were set for the entries of the chosen form of `e`, the name for a choice
+# The entries of the chosen form of `e` with the values that were set for them, the name for a choice
 function nestedvalues(form::RecoForm, e::FormEntry)
-  values = Pair{Symbol, Any}[]
+  values = Pair{FormEntry, Any}[]
   chosen = isempty(choiceforms(e)) ? nothing : chosenform(first(holders(form, e)), e)
   isnothing(chosen) && return values
   for (_, nested) in activesettings(chosen)
     plan, name, value = first(targets(chosen, nested))
     (ismissing(value) || isderived(plan, name)) && continue
-    push!(values, nested.key => something(choice(chosen, nested), Some(value)))
+    push!(values, nested => something(choice(chosen, nested), Some(value)))
   end
   return values
 end
 
-# Set the values of the previous choice in the entries of the new one that have their keys, outer choices first
+# Set the values of the previous choice in the entries of the new one with the same key and label, outer choices first. A
+# different label means another setting, such as `rho`, which is a step size for one solver and a penalty for another.
 function keepvalues!(form::RecoForm, e::FormEntry, previous)
   chosen = isempty(previous) ? nothing : chosenform(first(holders(form, e)), e)
   isnothing(chosen) && return form
-  for (key, value) in previous
+  for (old, value) in previous
     value isa RecoPlan && continue
-    i = findfirst(nested -> nested.key == key, activeentries(chosen))
+    i = findfirst(nested -> nested.key == old.key && nested.label == old.label, activeentries(chosen))
     isnothing(i) && continue
     try
       setvalue!(chosen, activeentries(chosen)[i], value)
@@ -364,8 +378,17 @@ end
 # What a property of type `t` takes, in words for users who do not know types
 function expectation(e::FormEntry, t, value)
   got = sprint(show, value; context = :limit => true)
-  isempty(e.choices) || return "must be one of " * join(map(c -> repr(first(c)), e.choices), ", ") * ", got $got"
   t = nonmissingtype(Base.nonnothingtype(t))
+  # A type in place of an object, such as `CGNRSpec` for `CGNRSpec()`
+  if value isa Type && !isabstracttype(value) && typeintersect(value, t) !== Union{}
+    got = "the type $got. Did you mean $got(...)?"
+  end
+  if !isempty(e.choices)
+    same = findfirst(c -> value isa AbstractString && lowercase(string(first(c))) == lowercase(value), e.choices)
+    isnothing(same) || (got *= ". Did you mean $(repr(first(e.choices[same])))?")
+    objects = t !== Any && typeintersect(t, PlanTarget) !== Union{} ? " or an object of type $t" : ""
+    return "must be one of " * join(map(c -> repr(first(c)), e.choices), ", ") * "$objects, got $got"
+  end
   kind(s) = s <: Integer ? "whole number" : "number"
   t === Union{} && return "cannot be $got"
   t <: Bool && return "must be true or false, got $got"

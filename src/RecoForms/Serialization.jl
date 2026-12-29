@@ -97,7 +97,7 @@ end
 function lowerentry(ctx::PlanContext, form::RecoForm, e::FormEntry)
   table = TomlTable("key" => string(e.key), "target" => length(e.targets) == 1 ? only(e.targets) : e.targets)
   e.label == string(e.key) || (table["label"] = e.label)
-  isnothing(e.help) || (table["help"] = e.help)
+  isnothing(e.help) || e.help == targetdoc(RecoPlan(form), e) || (table["help"] = e.help)
   isnothing(e.group) || (table["group"] = e.group)
   isnothing(e.unit) || (table["unit"] = e.unit)
   isempty(e.aliases) || (table["aliases"] = string.(e.aliases))

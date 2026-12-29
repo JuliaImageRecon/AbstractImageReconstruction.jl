@@ -54,7 +54,7 @@ form.averages = 5;
 
 # ## Following choices
 # A choice can be a form with settings of its own. After a change, other entries are active and the inputs are listed again.
-# Settings of the same key keep their value:
+# Settings with the same key and label keep their value:
 form.method = "Back projection"
 listinputs(form)
 

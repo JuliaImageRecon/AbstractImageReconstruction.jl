@@ -65,8 +65,9 @@ loose, and choosing one puts it into the plan at the place of the choice:
 A form is therefore a forest: it describes all algorithms that its choices can put together. Only the settings of the chosen
 trees are shown and can be set. A replaced tree keeps its values until it is chosen again.
 
-The author decides what two alternatives have in common. If both have a setting with the same key, it is one setting for
-the user, and its value is kept when the choice changes. With different keys the values are separate.
+The author decides what two alternatives have in common. If both have a setting with the same key and
+label, it is one setting for the user, and its value is kept when the choice changes. With another key or label the
+values are separate.
 
 A form is as easy to use as a flat dictionary, without its problem: it describes settings of the tree and does not replace
 it. Each key says which property it sets, and two values of the same kind have two keys.

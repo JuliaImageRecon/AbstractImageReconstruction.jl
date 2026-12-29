@@ -14,6 +14,7 @@ end
 @parameter struct FormNoWeight <: AbstractImageReconstructionParameters end
 @parameter struct FormFISTA{W} <: AbstractFormSolver
   iterations::Int = 20
+  "Size of a step."
   step::Float64 = 0.5
   weight::W = FormNoWeight()
 end
@@ -90,7 +91,7 @@ group = "Solver"
         [[form.entries.choices.entries]]
         key = "iterations"
         aliases = ["iters"]
-        label = "Steps"
+        label = "Iterations"
         target = "iterations"
         limits = [2, 40]
         [[form.entries.choices.entries]]
@@ -200,8 +201,8 @@ entryof(form, key) = AIR.findentry(form, key)
     @test haskey(form, :iters) && Dict(pairs(form))[:iterations] == 5
     form[:solver] = "FISTA"
     @test RecoPlan(form).solver isa RecoPlan{FormFISTA} && active(:step)
-    @test entryof(form, :iterations).label == "Steps"
-    @test caught(() -> form[:iterations] = 45).cause == "Steps must lie between 2 and 40, got 45"
+    @test entryof(form, :iterations).limits == (2, 40)
+    @test caught(() -> form[:iterations] = 45).cause == "Iterations must lie between 2 and 40, got 45"
     # The same key is the same setting: a value that was set is kept
     @test form[:iterations] == 5
     form[:iterations] = 31
@@ -215,6 +216,16 @@ entryof(form, key) = AIR.findentry(form, key)
     RecoPlan(form).solver.iterations = missing
     form[:solver] = "CGNR"
     @test form[:iterations] == 1
+    # or the label is another one, so it is another setting
+    named(label) = [FormEntry(:n, "iterations"; label)]
+    plan = RecoPlan(testform())
+    renamed = RecoForm(plan, [FormEntry(:solver; choices = ["A" => RecoForm(plan.solver, named("Steps")),
+      "B" => RecoForm(RecoPlan(FormCGNR; iterations = 3), named("Sweeps")),
+      "C" => RecoForm(RecoPlan(FormCGNR; iterations = 4), named("Sweeps"))])])
+    renamed.solver = "B"
+    @test renamed.n == 3
+    renamed.solver = "C"
+    @test renamed.n == 3
     # Values with a key of their own are there when chosen again
     form[:solver] = "FISTA"
     form[:step] = 0.1
@@ -222,6 +233,9 @@ entryof(form, key) = AIR.findentry(form, key)
     @test ismissing(form[:step])
     form[:solver] = "FISTA"
     @test form[:step] == 0.1
+    # The docstring of the field is the help of an entry without one, and not saved
+    @test entryof(form, :step).help == "Size of a step." && !occursin("Size of a step.", formtext(form))
+    @test isnothing(entryof(form, :regularization).help)
     # Choices within a choice
     @test current(:regularization) == "None" && !active(:weight)
     form[:regularization] = "Weighted"
@@ -252,7 +266,7 @@ entryof(form, key) = AIR.findentry(form, key)
     setAll!(form; iterations = 40, solver = "FISTA")
     @test RecoPlan(form).solver.iterations == 40
     @test only(caught(() -> setAll!(form; iterations = 45, solver = "FISTA")).errors).cause ==
-          "Steps must lie between 2 and 40, got 45"
+          "Iterations must lie between 2 and 40, got 45"
     # A dictionary, and a plan as value
     plan = RecoPlan(FormCGNR; iterations = 3)
     setAll!(form, Dict("solver" => plan))
@@ -357,6 +371,11 @@ entryof(form, key) = AIR.findentry(form, key)
     # A wrong name for a property that takes any value
     form = RecoForm(RecoPlan(testform()), [FormEntry(:size, "grid.fov"; choices = ["Small" => (1, 1)])])
     @test caught(() -> form.size = "Smal").cause == "size must be one of \"Small\", got \"Smal\""
+    @test endswith(caught(() -> form.size = "small").cause, "got \"small\". Did you mean \"Small\"?")
+    # A type instead of an object
+    form = testform()
+    @test occursin("or an object of type", caught(() -> form.solver = 1).cause)
+    @test endswith(caught(() -> form.solver = FormCGNR).cause, "got the type FormCGNR. Did you mean FormCGNR(...)?")
     # Names of choices
     names = [FormEntry(:first; choices = [:low => 0.5, 2 => 20.0])]
     form = RecoForm(RecoPlan(testform()), names)
