@@ -18,6 +18,9 @@ end
   step::Float64 = 0.5
   weight::W = FormNoWeight()
 end
+@parameter struct FormWeights{W <: Vector{<:FormWeight}} <: AbstractImageReconstructionParameters
+  weights::W = FormWeight[]
+end
 @parameter struct FormGrid <: AbstractImageReconstructionParameters
   shape::NTuple{2, Int}
   fov::Any = nothing
@@ -37,7 +40,7 @@ end
 end
 AbstractImageReconstruction.perform(algo::FormAlgo, x) = x * algo.first * algo.solver.iterations
 end
-using .FormTypes: FormCGNR, FormFISTA, FormWeight, FormNoWeight, FormGrid, FormAlgo
+using .FormTypes: FormCGNR, FormFISTA, FormWeight, FormWeights, FormNoWeight, FormGrid, FormAlgo
 
 struct FormMod <: AbstractModality end
 const FORM_DIR = mktempdir()
@@ -352,6 +355,10 @@ entryof(form, key) = AIR.findentry(form, key)
     # Setting the form takes only its keys
     @test caught(() -> RecoForm(FormMod(), "form"; first = 3)) isa PlanErrors
     @test RecoForms(FormMod()) == [(name = "form", label = "Test", help = "A form for the tests.")]
+    printed(width) = sprint(show, MIME"text/plain"(), RecoForms(FormMod()); context = (:limit => true, :displaysize => (24, width)))
+    @test printed(80) == "1 form for FormMod\n  \"form\"  Test  A form for the tests."
+    @test printed(30) == "1 form for FormMod\n  \"form\"  Test  A form for ..."
+    @test RecoForms(FormMod()) isa AbstractVector && only(RecoForms(FormMod())).name == "form"
   end
 
   @testset "Constructing" begin
@@ -376,6 +383,12 @@ entryof(form, key) = AIR.findentry(form, key)
     form = testform()
     @test occursin("or an object of type", caught(() -> form.solver = 1).cause)
     @test endswith(caught(() -> form.solver = FormCGNR).cause, "got the type FormCGNR. Did you mean FormCGNR(...)?")
+    # and with a list
+    weights = RecoForm(RecoPlan(FormWeights), [FormEntry(:weights)])
+    @test caught(() -> weights.weights = FormWeight()).cause == "weights must be a list, got FormWeight(1.0). Did you mean [FormWeight(1.0)]?"
+    @test endswith(caught(() -> weights.weights = FormWeight).cause, "got the type FormWeight. Did you mean [FormWeight(...)]?")
+    @test endswith(caught(() -> weights.weights = [FormWeight]).cause, "with the type FormWeight. Did you mean [FormWeight(...)]?")
+    @test endswith(caught(() -> weights.weights = []).cause, "Use `missing` for the default")
     # Names of choices
     names = [FormEntry(:first; choices = [:low => 0.5, 2 => 20.0])]
     form = RecoForm(RecoPlan(testform()), names)

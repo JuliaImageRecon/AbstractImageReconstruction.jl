@@ -180,18 +180,38 @@ function RecoForm(style::AbstractPlanStyle, name::AbstractString; kwargs...)
   return form
 end
 
+const FormInfo = @NamedTuple{name::String, label::String, help::String}
+
 """
     RecoForms(m::AbstractModality)
 
-The forms in the registry of `m`: their names for [`RecoForm`](@ref) and `reconstruct`, labels and help texts.
+The forms in the registry of `m`, a vector with their names for [`RecoForm`](@ref) and `reconstruct`, labels and help
+texts: `(name, label, help)`. It is printed as a table, with help texts cut to the width of the terminal.
 """
+struct RecoForms{M <: AbstractModality} <: AbstractVector{FormInfo}
+  modality::M
+  forms::Vector{FormInfo}
+end
 function RecoForms(style::AbstractPlanStyle)
-  found = @NamedTuple{name::String, label::String, help::String}[]
+  found = FormInfo[]
   for name in RecoPlans(style)
     form = get(TOML.parsefile(planfile(style, name)), "form", nothing)
     isnothing(form) || push!(found, (; name, label = get(form, "label", name), help = get(form, "help", "")))
   end
-  return found
+  return RecoForms(modality(style), found)
+end
+Base.size(forms::RecoForms) = size(forms.forms)
+Base.getindex(forms::RecoForms, i::Int) = forms.forms[i]
+function Base.show(io::IO, ::MIME"text/plain", forms::RecoForms)
+  print(io, length(forms), " form", length(forms) == 1 ? "" : "s", " for ", modalityname(forms.modality))
+  names = [repr(f.name) for f in forms]
+  widths = map(texts -> maximum(textwidth, texts; init = 0), (names, [f.label for f in forms]))
+  room = get(io, :limit, false) ? displaysize(io)[2] - sum(widths) - 6 : typemax(Int)
+  for (name, f) in zip(names, forms)
+    print(io, "\n  ", rpad(name, widths[1]), "  ", rpad(f.label, widths[2]))
+    help = textwidth(f.help) <= room ? f.help : room > 10 ? first(f.help, room - 3) * "..." : ""
+    isempty(help) || muted(io, "  " * help)
+  end
 end
 
 # The part of `path` below `target`, or `nothing`
@@ -379,14 +399,25 @@ end
 function expectation(e::FormEntry, t, value)
   got = sprint(show, value; context = :limit => true)
   t = nonmissingtype(Base.nonnothingtype(t))
-  # A type in place of an object, such as `CGNRSpec` for `CGNRSpec()`
-  if value isa Type && !isabstracttype(value) && typeintersect(value, t) !== Union{}
-    got = "the type $got. Did you mean $got(...)?"
+  lists = filter(s -> s <: AbstractVector, Base.uniontypes(t))
+  elements = Union{map(s -> s isa UnionAll ? s.var.ub : eltype(s), lists)...}
+  example(T) = "Did you mean $(T <: t ? "$T(...)" : "[$T(...)]")?"
+  isobjecttype(T) = T isa Type && !isabstracttype(T) && T <: Union{t, elements}
+  if isobjecttype(value)
+    # A type in place of an object, such as `CGNRSpec` for `CGNRSpec()`
+    got = "the type $got. $(example(value))"
+  elseif value isa AbstractVector && any(isobjecttype, value)
+    T = value[findfirst(isobjecttype, value)]
+    got = "a list with the type $T. $(example(T))"
+  elseif value isa elements
+    got *= ". Did you mean [$got]?"
+  elseif !isempty(lists) && value isa AbstractVector && isempty(value)
+    got = "an empty list without a type. Use `missing` for the default"
   end
   if !isempty(e.choices)
     same = findfirst(c -> value isa AbstractString && lowercase(string(first(c))) == lowercase(value), e.choices)
     isnothing(same) || (got *= ". Did you mean $(repr(first(e.choices[same])))?")
-    objects = t !== Any && typeintersect(t, PlanTarget) !== Union{} ? " or an object of type $t" : ""
+    objects = t !== Any && typeintersect(t, PlanTarget) !== Union{} ? " or an object of type $(typeintersect(t, PlanTarget))" : ""
     return "must be one of " * join(map(c -> repr(first(c)), e.choices), ", ") * "$objects, got $got"
   end
   kind(s) = s <: Integer ? "whole number" : "number"
@@ -398,6 +429,7 @@ function expectation(e::FormEntry, t, value)
     return "must be $(isconcretetype(t) ? "$(fieldcount(t)) " : "")$(kind(eltype(t)))s, got $got"
   end
   t <: AbstractVector{<:Real} && return "must be a list of $(kind(eltype(t)))s, got $got"
+  isempty(lists) || return "must be a list, got $got"
   return "cannot be $got"
 end
 
