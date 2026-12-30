@@ -5,7 +5,7 @@ include("../../literate/example/example_include_data.jl") #hide
 # reconstructions. The next ones add an iterative reconstruction, plans and forms.
 
 # The package uses [CTOperators.jl](https://github.com/JuliaImageRecon/CTOperators.jl) for the projections and
-# [FFTW.jl](https://github.com/JuliaMath/FFTW.jl) for a filter.
+# FFTL.jl for a filter.
 
 # ## Looking at the data
 # The data are five frames of a parallel beam scan with 48 views, and the detector has 48 × 32 cells. They are an array with

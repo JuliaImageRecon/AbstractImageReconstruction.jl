@@ -44,7 +44,7 @@ nothing #hide
 # ```
 # The derivation is in chapter 3 of A. C. Kak and M. Slaney, *Principles of Computerized Tomographic Imaging*. The Hann
 # window multiplies the filter with ``(1 + \cos(2πν Δu))/2``, which gives a smoother image:
-using FFTW
+using FFTL
 function rampfilter(nu::Int, du; window = :ramlak)
   n = nextpow(2, 2nu) # zero padding, so that the ends of a row do not affect each other
   h = zeros(n)
