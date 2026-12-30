@@ -77,6 +77,8 @@ A form with the settings `entries`, a vector of [`FormEntry`](@ref), for `plan`.
 of the registry of `m`, or the form file at the path `name`, with [`loadForm`](@ref) and sets the keywords with
 [`setAll!`](@ref).
 
+[`help`](@ref AbstractImageReconstruction.help) describes the settings and their choices.
+
 `form.key` returns the value of the setting `key` in the plan, `missing` if it has none, and `form.key = value` sets it.
 `form[:key]` does the same for a key in a variable. `keys(form)` and `haskey(form, key)` tell which settings exist with
 the current choices, `pairs(form)` gives them with their values, and iterating over the form gives their entries, each
@@ -633,12 +635,16 @@ function missingtext(form::RecoForm, e::FormEntry)
   return isnothing(default) || !isempty(e.choices) ? "default" : "$default (default)"
 end
 
-function showentry(io::IO, form::RecoForm, e::FormEntry, level::Int)
+# The value of an entry as text, the name for a choice
+function valuetext(form::RecoForm, e::FormEntry)
   name = choice(form, e)
   value = getvalue(form, e)
-  text = !isnothing(name) ? repr(name) : ismissing(value) ? missingtext(form, e) :
+  return !isnothing(name) ? repr(name) : ismissing(value) ? missingtext(form, e) :
          value isa RecoPlan ? "custom" : repr(value; context = :limit => true)
-  print(io, "\n  ", "  "^level, e.key, " = ", text)
+end
+
+function showentry(io::IO, form::RecoForm, e::FormEntry, level::Int)
+  print(io, "\n  ", "  "^level, e.key, " = ", valuetext(form, e))
   # The first sentence of the help for a setting without a label
   described = e.label == string(e.key) && !isnothing(e.help)
   muted(io, "  # " * (described ? first(split(e.help, r"\.(\s|$)")) : e.label))
@@ -647,4 +653,5 @@ function showentry(io::IO, form::RecoForm, e::FormEntry, level::Int)
   isempty(e.choices) || muted(io, ": " * join(map(repr, first.(e.choices)), ", "))
 end
 
+include("Help.jl")
 include("Serialization.jl")

@@ -12,6 +12,10 @@ RecoForms(Radon())
 # A form shows the settings, their current values, and their limits or choices. Settings marked as required need a value:
 form = RecoForm(Radon(), "iterative")
 
+# `help` describes every setting and what each choice does, also the choices that are not chosen. With a key, it describes
+# this setting only:
+AbstractImageReconstruction.help(Radon(), "iterative", :iterations)
+
 # ## Reconstructing with keywords
 # The settings are the keywords of `reconstruct`:
 image = reconstruct(Radon(), "iterative", sinograms; shape = (32, 32, 32), angles, iterations = 10)

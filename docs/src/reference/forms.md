@@ -4,6 +4,7 @@
 AbstractImageReconstruction.FormEntry
 AbstractImageReconstruction.RecoForm
 AbstractImageReconstruction.RecoForms
+AbstractImageReconstruction.help
 Base.copy(::RecoForm)
 AbstractImageReconstruction.saveForm
 AbstractImageReconstruction.loadForm

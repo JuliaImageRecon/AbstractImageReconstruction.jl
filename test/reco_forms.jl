@@ -363,6 +363,31 @@ entryof(form, key) = AIR.findentry(form, key)
     @test RecoForms(FormMod()) isa AbstractVector && only(RecoForms(FormMod())).name == "form"
   end
 
+  @testset "Help" begin
+    form = testform()
+    text(args...) = sprint(show, MIME"text/plain"(), AIR.help(args...))
+    all = text(form)
+    # The settings of all choices, not only of the one that is chosen
+    @test AIR.choice(form, :solver) == "CGNR" && occursin("\"FISTA\"", all) && occursin("weight", all)
+    @test count("\n    step\n", all) == 1 && occursin("Size of a step.", all)
+    @test occursin("Exists only with solver = \"FISTA\".", text(form, :step))
+    @test !occursin("Exists only", text(form, :solver))
+    # By name
+    @test text(FormMod(), "form") == all && text(FormMod(), "form", :step) == text(form, :step)
+    @test AIR.help(FormMod()) == RecoForms(FormMod())
+    @test caught(() -> AIR.help(form, :stepp)) isa PlanError
+    # A key with two meanings is described for each, a shared one once
+    meaning(help) = RecoForm(RecoPlan(FormCGNR), [FormEntry(:n, "iterations"; help)])
+    methods(a, b) = RecoForm(RecoPlan(testform()), [FormEntry(:method, "solver"; choices = ["A" => meaning(a), "B" => meaning(b)])])
+    @test count("Shared.", text(methods("Shared.", "Shared."))) == 1
+    two = methods("First.", "Second.")
+    @test occursin("with \"A\"", text(two)) && occursin("with \"B\"", text(two))
+    @test occursin("First.", text(two, :n)) && occursin("Second.", text(two, :n))
+    # Lines within the width of the display
+    narrow = sprint(show, MIME"text/plain"(), AIR.help(form, :step); context = :displaysize => (24, 30))
+    @test maximum(length, split(narrow, "\n")[2:end]) <= 30
+  end
+
   @testset "Constructing" begin
     plan = RecoPlan(testform())
     @test_throws PlanError RecoForm(plan, [FormEntry(:a, "solver.a"; label = "A")])
