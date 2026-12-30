@@ -2,7 +2,7 @@ export getpath, setpath!, pathto, fielddoc
 
 # Steps of a path: property names and indices of vector entries
 function parsepath(path::AbstractString)
-  steps = Any[]
+  steps = PathStep[]
   isempty(path) && return steps
   for part in split(path, '.')
     m = match(r"^([^\[\]\s]+)((?:\[\d+\])*)$", part)
@@ -16,7 +16,7 @@ function parsepath(path::AbstractString)
   return steps
 end
 function parsepath(path::AbstractVector)
-  steps = Any[]
+  steps = PathStep[]
   for step in path
     if step isa Symbol || step isa Integer
       push!(steps, step isa Integer ? Int(step) : step)
@@ -28,7 +28,7 @@ function parsepath(path::AbstractVector)
   end
   return steps
 end
-parsepath(path::Symbol) = Any[path]
+parsepath(path::Symbol) = PathStep[path]
 
 function pathstring(steps)
   io = IOBuffer()
@@ -56,7 +56,7 @@ pathto(plan::RecoPlan, name::Symbol) = pathstring(push!(pathsteps(plan), name))
 # Follow the steps of a path from `plan`. Return the plan and name of the last property on the path and the value at the
 # end of the path, an entry of that property if the path ends with indices. With `strict = false`, return `nothing`
 # instead of throwing for a path that does not exist.
-function walkpath(plan::RecoPlan, steps::Vector{Any}; strict::Bool = true)
+function walkpath(plan::RecoPlan, steps::Vector{PathStep}; strict::Bool = true)
   fail(n, message, names = String[]) =
     strict ? throw(PlanError(pathstring(vcat(pathsteps(plan), steps[1:n])), message, names)) : nothing
   isempty(steps) && return fail(0, "empty path")
@@ -113,7 +113,7 @@ function setpath!(plan::RecoPlan, path, value)
   return value
 end
 
-function lastproperty(plan::RecoPlan, steps::Vector{Any})
+function lastproperty(plan::RecoPlan, steps::Vector{PathStep})
   holder, name, _ = walkpath(plan, steps)
   if !(last(steps) isa Symbol)
     throw(PlanError(pathstring(vcat(pathsteps(plan), steps)), "the path ends with an index, not a property name"))
@@ -182,10 +182,10 @@ end
 mutable struct PlanObserver
   const f::Any
   const origin::RecoPlan
-  const steps::Vector{Any}
-  const kwargs::Any
-  observable::Union{Nothing, Observable}
-  handle::Any
+  const steps::Vector{PathStep}
+  const kwargs::NamedTuple
+  observable::Union{Nothing, Observable{Any}}
+  handle::Union{Nothing, ObserverFunction}
 end
 Base.show(io::IO, observer::PlanObserver) = print(io, "PlanObserver(\"", pathstring(observer.steps), "\")")
 

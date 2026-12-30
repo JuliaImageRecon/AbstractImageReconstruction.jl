@@ -42,7 +42,7 @@ AbstractImageReconstruction.unlink!
 
 ```@docs
 AbstractImageReconstruction.parent(::RecoPlan)
-AbstractImageReconstruction.parent!(::RecoPlan, ::AbstractRecoPlan)
+AbstractImageReconstruction.parent!(::RecoPlan, ::RecoPlan)
 AbstractImageReconstruction.parentproperty
 AbstractImageReconstruction.parentproperties
 ```

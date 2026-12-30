@@ -27,6 +27,10 @@ end
 # The result is cached for each combination of the function and its arguments, here the shape, the angles and the
 # number of detector cells. A change of one of them computes a new operator. `maxsize = 2` keeps the two most
 # recently used operators; the default is one. The cache is named after the function, `radonoperator`.
+#
+# A cache can hold results of any type, so Julia cannot infer the type of the result. This only matters if the calling
+# function computes with the result in a loop of its own. In this case, state the type, for example
+# `(@cached :shared f(x))::Matrix{Float64}` for a call or `(p::Step)(...)::Matrix{Float64}` for a step.
 
 # ## Choosing a scope
 

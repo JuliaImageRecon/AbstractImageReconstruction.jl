@@ -27,7 +27,7 @@ function link!(fn, target::RecoPlan, name::Symbol, sources::Tuple{RecoPlan, Symb
   foreach(s -> planproperty(s...), sources)
   link = PlanLink(fn, SourcePath[sourcepath(target, name, s...) for s in sources])
   for (source, src) in sources
-    if dependson(source, src, target, name, Any[])
+    if dependson(source, src, target, name, Tuple{RecoPlan, Symbol}[])
       throw(PlanError(pathto(target, name), "the link would make `$(pathto(target, name))` depend on itself",
                       sourcenames(target, link)))
     end
@@ -67,7 +67,7 @@ function sourcepath(target::RecoPlan, name::Symbol, source::RecoPlan, src::Symbo
     push!(ancestors, p)
     p = parent(p)
   end
-  down = Any[src]
+  down = PathStep[src]
   p = source
   while true
     i = findfirst(a -> a === p, ancestors)
@@ -119,7 +119,7 @@ end
 sourcenames(plan::RecoPlan, link::PlanLink) = String[sourcename(plan, s) for s in link.sources]
 
 # Whether the value of `plan.name` depends on `target.tname` through links
-function dependson(plan::RecoPlan, name::Symbol, target::RecoPlan, tname::Symbol, seen::Vector{Any})
+function dependson(plan::RecoPlan, name::Symbol, target::RecoPlan, tname::Symbol, seen::Vector{Tuple{RecoPlan, Symbol}})
   plan === target && name === tname && return true
   any(s -> s[1] === plan && s[2] === name, seen) && return false
   push!(seen, (plan, name))
@@ -175,9 +175,9 @@ end
 
 # Derive the linked properties of the tree of `root` that the changes affect, until no derived value changes
 function propagate!(root::RecoPlan, changes::Changes, errors::Vector{PlanError})
-  linked = Tuple{RecoPlan, Symbol, Vector{Any}}[]
+  linked = Tuple{RecoPlan, Symbol, Vector{Tuple{RecoPlan, Symbol}}}[]
   for (p, name) in linkedproperties(root)
-    visited = Any[]
+    visited = Tuple{RecoPlan, Symbol}[]
     foreach(source -> resolvesource(p, source, visited), properties(p)[name].link.sources)
     push!(linked, (p, name, visited))
   end

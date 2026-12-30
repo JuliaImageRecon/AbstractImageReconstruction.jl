@@ -5,11 +5,14 @@ abstract type AbstractRecoPlan{T<:PlanTarget} end
 
 include("Errors.jl")
 
+# A step of a path: a property name or the index of a vector entry
+const PathStep = Union{Symbol, Int}
+
 # Path of a source of a link, relative to the plan of the linked property: `up` parents up, then the steps of `down`
-# (property names and indices of vector entries) down. The last step is the name of the source property.
+# down. The last step is the name of the source property.
 struct SourcePath
   up::Int
-  down::Vector{Any}
+  down::Vector{PathStep}
 end
 
 # A link of a property: the function and the paths of its sources
@@ -52,7 +55,7 @@ Properties are reached by name (`plan.name`), by path ([`getpath`](@ref), [`setp
 are converted from algorithms and parameters with [`toPlan`](@ref) and saved with [`savePlan`](@ref).
 """
 mutable struct RecoPlan{T} <: AbstractRecoPlan{T}
-  parent::Union{Nothing, AbstractRecoPlan}
+  parent::Union{Nothing, RecoPlan}
   const properties::Dict{Symbol, PlanProperty}
   # Listeners registered by path from this plan, see `on(f, plan, path)`
   const observers::Vector{Any}
@@ -439,7 +442,7 @@ export parent!, parentproperty, parentproperties
 Set the parent of `plan` to `parent`. Setting a plan as a property of another sets its parent; this function is for
 custom deserialization.
 """
-parent!(plan::RecoPlan, parent::AbstractRecoPlan) = setfield!(plan, :parent, parent)
+parent!(plan::RecoPlan, parent::RecoPlan) = setfield!(plan, :parent, parent)
 """
     parentproperties(plan::RecoPlan)
 
@@ -462,21 +465,21 @@ end
 # Steps from the parent of `plan` to `plan`: a property name and, for an entry of a vector, its index
 function parentstep(plan::RecoPlan)
   p = parent(plan)
-  isnothing(p) && return Any[]
+  isnothing(p) && return PathStep[]
   for name in propertynames(p)
     value = properties(p)[name].set
-    value === plan && return Any[name]
+    value === plan && return PathStep[name]
     if value isa AbstractVector && !isbitstype(eltype(value))
       i = findfirst(x -> x === plan, value)
-      isnothing(i) || return Any[name, i]
+      isnothing(i) || return PathStep[name, i]
     end
   end
-  return Any[]
+  return PathStep[]
 end
 
 # Steps from the root to `plan`
 function pathsteps(plan::RecoPlan)
-  steps = Any[]
+  steps = PathStep[]
   p = plan
   while !isnothing(parent(p))
     prepend!(steps, parentstep(p))

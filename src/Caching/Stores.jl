@@ -82,26 +82,26 @@ struct NotCached end
 
 # Return the cached result of `key` or compute it with `compute()`
 function getorcompute!(compute, store::CacheStore, site::CacheSite, key::Tuple)
-  status, cache, value = lock(store.lock) do
-    cache = getcache!(store, site)
-    while (owner = get(cache.pending, key, nothing)) !== nothing
+  status, cache, found = lock(store.lock) do
+    results = getcache!(store, site)
+    while (owner = get(results.pending, key, nothing)) !== nothing
       if owner === current_task()
         throw(ArgumentError("cache `$(site.name)`: the computation of a result needs the same result " *
                             "(a recursive call with the same key)"))
       end
       wait(store.changed)
     end
-    value = get(cache.entries, key, NotCached())
-    value isa NotCached || return :hit, cache, value
-    maxsize = cache_info(cache.entries).maxsize
-    maxsize == 0 && return :off, cache, nothing
+    hit = get(results.entries, key, NotCached())
+    hit isa NotCached || return :hit, results, hit
+    maxsize = cache_info(results.entries).maxsize
+    maxsize == 0 && return :off, results, nothing
     # Make room before computing, so that the cache never holds more than `maxsize` results
-    resize!(cache.entries; maxsize = max(maxsize - 1 - length(cache.pending), 0))
-    resize!(cache.entries; maxsize)
-    cache.pending[key] = current_task()
-    return :compute, cache, nothing
+    resize!(results.entries; maxsize = max(maxsize - 1 - length(results.pending), 0))
+    resize!(results.entries; maxsize)
+    results.pending[key] = current_task()
+    return :compute, results, nothing
   end
-  status === :hit && return value
+  status === :hit && return found
   status === :off && return compute()
 
   value = try

@@ -17,12 +17,13 @@ struct PlanContext
   modality::AbstractModality
   modules::Vector{Module}
   path::String
-  links::Vector{Any}
+  # Plan, property, link in the file, path, and whether the value was recovered
+  links::Vector{Tuple{RecoPlan, Symbol, Any, String, Bool}}
   version::Union{Nothing, VersionNumber}
   recovered::Vector{String}
 end
 PlanContext(style::AbstractPlanStyle, version = nothing) =
-  PlanContext(style, modality(style), registeredmodules(style), "", Any[], version, String[])
+  PlanContext(style, modality(style), registeredmodules(style), "", [], version, String[])
 at(ctx::PlanContext, path::AbstractString) =
   PlanContext(ctx.style, ctx.modality, ctx.modules, String(path), ctx.links, ctx.version, ctx.recovered)
 

@@ -35,6 +35,17 @@ const CACHE_JLARRAYS = Base.find_package("JLArrays") === nothing ? nothing : Bas
 abstract type AbstractCacheTestAlgo <: AbstractTestBase end
 abstract type AbstractCacheTestParameters <: AbstractTestParameters end
 
+# A cached step and a cached call with the types of their results
+@parameter struct CacheTypedStep <: AbstractCacheTestParameters end
+@cached :algorithm (::CacheTypedStep)(::Type{<:AbstractCacheTestAlgo}, x::Int)::Vector{Float64} = fill(float(x), 2)
+@reconstruction struct CacheTypedAlgo <: AbstractCacheTestAlgo
+  step::CacheTypedStep = CacheTypedStep()
+end
+function AIR.perform(algo::CacheTypedAlgo, x::Int)
+  offset = (@cached :algorithm name=:offset float(x))::Float64
+  return algo.step(CacheTypedAlgo, x) .+ offset
+end
+
 # Calls the function it is given with the algorithm, in a run of the algorithm
 @reconstruction struct CacheProbeAlgo{A, B} <: AbstractCacheTestAlgo
   a::A = nothing
@@ -531,6 +542,12 @@ AIR.perform(algo::CachePrepOuterAlgo, x) = reconstruct(algo.inner, x) + 1
     @test ticks(:call) == 3
     @test cacheentry(plan, :default_size).maxsize == 1
     @test nentries(plan, :default_size) == 1
+  end
+
+  @testset "Stated result types" begin
+    algo = CacheTypedAlgo()
+    @test (@inferred AIR.perform(algo, 2)) == [4.0, 4.0]
+    @test (@inferred AIR.perform(algo, 2)) == [4.0, 4.0]
   end
 
   @testset "Errors at macro expansion" begin

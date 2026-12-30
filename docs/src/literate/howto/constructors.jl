@@ -39,10 +39,10 @@ end
 # required properties without value, and throws `PlanErrors`. Its field `errors` holds one `PlanError` per error with
 # the path of the property, so that a frontend can show each message at the input it belongs to:
 
-@parameter struct GridParameters <: AbstractImageReconstructionParameters
+@parameter struct GridParameters{F, S} <: AbstractImageReconstructionParameters
   shape::Tuple{Int, Int}
-  fov::Any = nothing
-  spacing::Any = nothing
+  fov::F = nothing
+  spacing::S = nothing
 
   @validate begin
     @assert all(>(0), shape) "shape must be positive"
