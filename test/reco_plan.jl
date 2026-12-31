@@ -1,63 +1,241 @@
-@testset "RecoPlan" begin
-  pre = RadonPreprocessingParameters(frames = collect(1:3))
-  reco = IterativeRadonReconstructionParameters(; eltype = Float64, shape = size(images)[1:3], angles = angles, iterations = 1, reg = [L2Regularization(0.001), PositiveRegularization()], solver = CGNR);
-  algo = IterativeRadonAlgorithm(IterativeRadonParameters(pre, reco))
+@parameter struct PlanPreParams <: AbstractTestParameters
+  frames::Vector{Int64} = Int64[]
+  numAverages::Int64 = 1
+end
 
-  
+@parameter struct PlanSolverParams <: AbstractTestParameters
+  iterations::Int64 = 10
+  reg::Float64 = 0.1
+end
+
+@parameter struct PlanFilterParams <: AbstractTestParameters
+  test_angles::Vector{Float64}
+  filter::Union{Nothing, Vector{Float64}} = nothing
+end
+
+@chain struct PlanOuterParams <: AbstractTestParameters
+  pre::PlanPreParams
+  reco::PlanFilterParams
+end
+
+@reconstruction struct PlanAlgo{P <: AbstractTestParameters, S <: AbstractTestParameters} <: AbstractTestBase
+  pre::P
+  solver::S
+  scale::Float64 = 1.0
+end
+AIR.perform(algo::PlanAlgo, x) = algo.scale * x * algo.solver.iterations + length(algo.pre.frames)
+
+@reconstruction mutable struct PlanTwoStepAlgo{A, B} <: AbstractTestBase
+  first::A
+  second::B
+end
+AIR.perform(algo::PlanTwoStepAlgo, x) = reconstruct(algo.second, reconstruct(algo.first, x))
+
+@parameter struct PlanHolderParams <: AbstractTestParameters
+  algo::AbstractTestBase
+  label::String = "holder"
+end
+
+@testset "RecoPlan" begin
+  pre = PlanPreParams(frames = collect(1:3))
+  solver = PlanSolverParams(iterations = 2)
+  algo = PlanAlgo(pre = pre, solver = solver, scale = 2.0)
+
+  @testset "Algorithm plans have no parameter level" begin
+    plan = RecoPlan(PlanAlgo)
+    @test plan isa RecoPlan{PlanAlgo}
+    @test Set(propertynames(plan)) == Set([:pre, :solver, :scale])
+    @test !(:parameter in propertynames(plan))
+    @test !(:_internals in propertynames(plan))
+    @test all(name -> ismissing(getproperty(plan, name)), propertynames(plan))
+  end
+
   @testset "Construction" begin
     # From algorithm
     plan_fromAlgo = toPlan(algo)
+    @test plan_fromAlgo isa RecoPlan{PlanAlgo}
+    @test plan_fromAlgo.pre isa RecoPlan{PlanPreParams}
+    @test plan_fromAlgo.solver isa RecoPlan{PlanSolverParams}
+    @test plan_fromAlgo.scale == 2.0
+    @test AbstractTrees.parent(plan_fromAlgo.pre) === plan_fromAlgo
 
     # With kwarg constructor
-    plan_fromKwargs = RecoPlan(IterativeRadonAlgorithm; parameter = RecoPlan(IterativeRadonParameters; pre = RecoPlan(RadonPreprocessingParameters; frames = collect(1:3)), 
-      reco = RecoPlan(IterativeRadonReconstructionParameters; eltype = Float64, shape = size(images)[1:3], angles = angles, iterations = 1, reg = [L2Regularization(0.001), PositiveRegularization()], solver = CGNR)))
+    plan_fromKwargs = RecoPlan(PlanAlgo; pre = RecoPlan(PlanPreParams; frames = collect(1:3)),
+      solver = RecoPlan(PlanSolverParams; iterations = 2), scale = 2.0)
+    @test AbstractTrees.parent(plan_fromKwargs.pre) === plan_fromKwargs
 
     # Individually with setproperty!
-    plan_pre = RecoPlan(RadonPreprocessingParameters)
+    plan_pre = RecoPlan(PlanPreParams)
     plan_pre.frames = collect(1:3)
     @test build(plan_pre).frames == collect(1:3)
-    @test build(plan_pre) isa RadonPreprocessingParameters
+    @test build(plan_pre) isa PlanPreParams
 
-    plan_reco = RecoPlan(IterativeRadonReconstructionParameters)
-    plan_reco.eltype = Float64
-    plan_reco.shape = size(images)[1:3]
-    plan_reco.angles = angles
-    plan_reco.iterations = 1
-    plan_reco.reg = [L2Regularization(0.001), PositiveRegularization()]
-    plan_reco.solver = CGNR
-    @test build(plan_reco).solver == plan_reco.solver
-    @test build(plan_reco) isa IterativeRadonReconstructionParameters
+    plan_set = RecoPlan(PlanAlgo)
+    plan_set.pre = plan_pre
+    plan_set.solver = solver
+    plan_set.scale = 2
+    @test plan_set.scale === 2.0
+    @test AbstractTrees.parent(plan_pre) === plan_set
 
-    plan_params = RecoPlan(IterativeRadonParameters)
-    plan_params.pre = plan_pre
-    plan_params.reco = plan_reco
+    for plan in (plan_fromAlgo, plan_fromKwargs, plan_set)
+      built = build(plan)
+      @test built isa PlanAlgo
+      @test built.pre isa PlanPreParams
+      @test built.pre.frames == collect(1:3)
+      @test built.solver.iterations == 2
+      @test built.scale == 2.0
+      @test reconstruct(built, 1.0) == reconstruct(algo, 1.0)
+      @test AIR.internals(built) !== AIR.internals(algo)
+    end
 
-    plan_set = RecoPlan(IterativeRadonAlgorithm)
-    plan_set.parameter = plan_params
+    # Parameters set as values become plans
+    @test plan_set.solver isa RecoPlan{PlanSolverParams}
+    @test build(plan_set).solver == solver
+    # Defaults of the algorithm are used for missing fields
+    @test build(RecoPlan(PlanAlgo; pre = pre, solver = solver)).scale == 1.0
+  end
 
-    algo_1 = build(plan_fromAlgo)
-    algo_2 = build(plan_fromKwargs)
-    algo_3 = build(plan_set)
-    # Not the best, but the types dont define proper equals, so we use our default hash method
-    @test hash(algo_1.parameter.pre) == hash(algo_2.parameter.pre)
-    @test hash(algo_2.parameter.pre) == hash(algo_3.parameter.pre)
-    @test hash(algo_1.parameter.reco) == hash(algo_2.parameter.reco)
-    @test hash(algo_2.parameter.reco) == hash(algo_3.parameter.reco)
+  @testset "Type checking of algorithm fields" begin
+    plan = RecoPlan(PlanAlgo)
+    @test_throws Exception plan.scale = "Test"
+    @test ismissing(plan.scale)
+    @test_throws Exception plan.pre = 42
+    @test_throws Exception plan.pre = RecoPlan(PlanTwoStepAlgo)
+    plan.pre = RecoPlan(PlanFilterParams)
+    @test plan.pre isa RecoPlan{PlanFilterParams}
+    plan.pre = missing
+    @test ismissing(plan.pre)
+    @test_throws Exception plan.doesntExist = 42
+  end
+
+  @testset "Nested algorithms" begin
+    first_algo = PlanAlgo(pre = pre, solver = solver)
+    second_algo = PlanAlgo(pre = PlanPreParams(), solver = PlanSolverParams(iterations = 3), scale = 0.5)
+    two_step = PlanTwoStepAlgo(first = first_algo, second = second_algo)
+
+    plan = toPlan(two_step)
+    @test plan isa RecoPlan{PlanTwoStepAlgo}
+    @test Set(propertynames(plan)) == Set([:first, :second])
+    @test plan.first isa RecoPlan{PlanAlgo}
+    @test plan.second isa RecoPlan{PlanAlgo}
+    @test plan.first.pre isa RecoPlan{PlanPreParams}
+    @test plan.second.solver.iterations == 3
+
+    # Traversal
+    @test AbstractTrees.parent(plan.first) === plan
+    @test AbstractTrees.parent(plan.first.pre) === plan.first
+    @test length(children(plan)) == 2
+    @test plan.first in children(plan)
+    @test plan.second in children(plan)
+    @test parentproperty(plan.second) == :second
+    @test parentproperties(plan.first.pre) == [:first, :pre]
+
+    built = build(plan)
+    @test built isa PlanTwoStepAlgo
+    @test built.first isa PlanAlgo
+    @test built.second.scale == 0.5
+    @test AIR.internals(built.first) !== AIR.internals(first_algo)
+    @test reconstruct(built, 1.0) == reconstruct(two_step, 1.0)
+  end
+
+  @testset "Algorithm as a field of a parameter" begin
+    holder = PlanHolderParams(algo = algo)
+    plan = toPlan(holder)
+    @test plan.algo isa RecoPlan{PlanAlgo}
+    @test plan.algo.pre isa RecoPlan{PlanPreParams}
+    @test AbstractTrees.parent(plan.algo) === plan
+    built = build(plan)
+    @test built.algo isa PlanAlgo
+    @test built.label == "holder"
+    @test reconstruct(built.algo, 1.0) == reconstruct(algo, 1.0)
+  end
+
+  @testset "Copy" begin
+    two_step = PlanTwoStepAlgo(first = algo, second = PlanAlgo(pre = PlanPreParams(), solver = solver))
+    plan = toPlan(two_step)
+    plan_copy = copy(plan)
+    @test plan_copy isa RecoPlan{PlanTwoStepAlgo}
+    @test plan_copy !== plan
+    @test plan_copy.first !== plan.first
+    @test plan_copy.first.pre !== plan.first.pre
+    @test AbstractTrees.parent(plan_copy.first) === plan_copy
+    @test AbstractTrees.parent(plan_copy.first.pre) === plan_copy.first
+    @test plan_copy.first.scale == plan.first.scale
+
+    plan_copy.first.pre.frames = [42]
+    plan_copy.first.scale = 7.0
+    @test plan.first.pre.frames == collect(1:3)
+    @test plan.first.scale == 2.0
+    @test build(plan_copy).first.scale == 7.0
+  end
+
+  @testset "SetAll!" begin
+    two_step = PlanTwoStepAlgo(first = algo, second = PlanAlgo(pre = PlanPreParams(), solver = solver))
+    plan = toPlan(two_step)
+
+    # Reaches parameters inside nested algorithms
+    setAll!(plan, :iterations, 7)
+    @test plan.first.solver.iterations == 7
+    @test plan.second.solver.iterations == 7
+
+    # Reaches fields of the algorithms themselves
+    setAll!(plan; scale = 3.0, numAverages = 2)
+    @test plan.first.scale == 3.0
+    @test plan.second.scale == 3.0
+    @test plan.first.pre.numAverages == 2
+
+    # Dicts
+    setAll!(plan, Dict{Symbol, Any}(:reg => 0.5))
+    @test plan.first.solver.reg == 0.5
+    setAll!(plan, Dict{String, Any}("reg" => 0.25, "scale" => 4.0))
+    @test plan.second.solver.reg == 0.25
+    @test plan.second.scale == 4.0
+
+    built = build(plan)
+    @test built.first.solver.iterations == 7
+    @test built.second.scale == 4.0
+  end
+
+  @testset "Clear" begin
+    plan = toPlan(PlanTwoStepAlgo(first = algo, second = algo))
+    clear!(plan)
+    @test plan.first isa RecoPlan{PlanAlgo}
+    @test ismissing(plan.first.scale)
+    @test plan.first.pre isa RecoPlan{PlanPreParams}
+    @test ismissing(plan.first.pre.frames)
+    clear!(plan, false)
+    @test ismissing(plan.first)
+    @test ismissing(plan.second)
+  end
+
+  @testset "Show" begin
+    plan = toPlan(PlanTwoStepAlgo(first = algo, second = algo))
+    short = sprint(show, plan)
+    @test occursin("PlanTwoStepAlgo", short)
+    tree = sprint(show, MIME"text/plain"(), plan)
+    @test occursin("PlanTwoStepAlgo", tree)
+    @test occursin("first", tree)
+    @test occursin("second", tree)
+    @test !occursin("parameter", tree)
+    tree = sprint(show, MIME"text/plain"(), toPlan(algo))
+    @test occursin("pre", tree)
+    @test occursin("scale", tree)
   end
 
   @testset "Properties" begin
     # Test parameter with union property type
-    plan = RecoPlan(RadonFilteredBackprojectionParameters)
+    plan = RecoPlan(PlanFilterParams)
     instance = nothing
-    
+    test_angles = collect(range(0, π, 16))
+
     @testset "Setter/Getter" begin
       # Init missing
-      @test ismissing(plan.angles)
+      @test ismissing(plan.test_angles)
       @test ismissing(plan.filter)
 
       # Set/get
-      plan.angles = angles
-      @test plan.angles == angles
+      plan.test_angles = test_angles
+      @test plan.test_angles == test_angles
       @test_throws Exception plan.doesntExist = 42
 
       # Type checking
@@ -72,30 +250,31 @@
 
       # Clearing
       clear!(plan)
-      @test ismissing(plan.angles)
+      @test ismissing(plan.test_angles)
       @test ismissing(plan.filter)
-      
+
       # Used during construction
-      plan.angles = angles
+      plan.test_angles = test_angles
       instance = build(plan)
-      @test instance.angles == angles
+      @test instance.test_angles == test_angles
       @test isnothing(instance.filter) # Default kwarg
     end
 
-    outer = RecoPlan(DirectRadonParameters)
-    incorrect = RecoPlan(RadonPreprocessingParameters)
+    outer = RecoPlan(PlanOuterParams)
+    incorrect = RecoPlan(PlanPreParams)
     @testset "Nested Plans" begin
       # Type checking
       @test_throws Exception outer.reco = incorrect
       outer.reco = instance
-      @test outer.reco == instance
+      @test outer.reco isa RecoPlan{PlanFilterParams}
+      @test outer.reco.test_angles == instance.test_angles
       outer.reco = plan
       @test outer.reco == plan
       # Clearing
-      plan.angles = angles
-      @test !ismissing(outer.reco.angles)
+      plan.test_angles = test_angles
+      @test !ismissing(outer.reco.test_angles)
       clear!(outer)
-      @test ismissing(outer.reco.angles)
+      @test ismissing(outer.reco.test_angles)
       clear!(outer, false)
       @test ismissing(outer.reco)
     end
@@ -104,87 +283,77 @@
       # setAll! variants
       clear!(plan)
       # Kwargs
-      setAll!(plan; angles = angles, filter = nothing, doesntExist = 42)
-      @test plan.angles == angles
+      setAll!(plan; test_angles = test_angles, filter = nothing)
+      @test plan.test_angles == test_angles
       @test isnothing(plan.filter)
       clear!(plan)
       # Dict{Symbol}
-      setAll!(plan, Dict{Symbol, Any}(:angles => angles, :filter => nothing, :doesntExist => 42))
-      @test plan.angles == angles
+      setAll!(plan, Dict{Symbol, Any}(:test_angles => test_angles, :filter => nothing))
+      @test plan.test_angles == test_angles
       @test isnothing(plan.filter)
       clear!(plan)
       # Dict{String}
-      setAll!(plan, Dict{String, Any}("angles" => angles, "filter" => nothing, "doesntExist" => 42))
-      @test plan.angles == angles
+      setAll!(plan, Dict{String, Any}("test_angles" => test_angles, "filter" => nothing))
+      @test plan.test_angles == test_angles
       @test isnothing(plan.filter)
       clear!(plan)
       # Nested plan
       outer.reco = plan
-      setAll!(plan; angles = angles, filter = nothing)
-      @test plan.angles == angles
+      setAll!(plan; test_angles = test_angles, filter = nothing)
+      @test plan.test_angles == test_angles
       @test isnothing(plan.filter)
       clear!(plan)
     end
 
     @testset "Property names" begin
       # Property names and filtering
-      struct TestParameters <: AbstractImageReconstructionParameters
+      struct PlanUnderscoreParameters <: AbstractImageReconstructionParameters
         a::Int64
         b::Float64
         _c::String
       end
-      test = RecoPlan(TestParameters)
+      test = RecoPlan(PlanUnderscoreParameters)
       @test in(:a, collect(propertynames(test)))
       @test in(:b, collect(propertynames(test)))
       @test !in(:c, collect(propertynames(test)))
+      @test !in(:_c, collect(propertynames(test)))
     end
   end
 
   @testset "Observables" begin
-    plan = RecoPlan(RadonFilteredBackprojectionParameters)
+    plan = RecoPlan(PlanFilterParams)
+    test_angles = collect(range(0, π, 16))
     observed = Ref{Bool}()
     fun = (val) -> observed[] = true
-    on(fun, plan, :angles)
-    plan.angles = angles
+    on(fun, plan, :test_angles)
+    plan.test_angles = test_angles
     @test observed[]
     observed[] = false
-    try 
-      plan.angles = "Test"
+    try
+      plan.test_angles = "Test"
     catch e
     end
     @test !(observed[])
 
-    off(plan, :angles, fun)
-    plan.angles = angles
+    off(plan, :test_angles, fun)
+    plan.test_angles = test_angles
     @test !(observed[])
 
-    obsv = plan[:angles]
+    obsv = plan[:test_angles]
     @test obsv isa Observable
 
-    on(fun, plan, :angles)
+    # clear! keeps the listeners
+    on(fun, plan, :test_angles)
     clear!(plan)
-    plan.angles = angles
-    @test !(observed[])
+    plan.test_angles = test_angles
+    @test observed[]
+
+    # Fields of algorithm plans are observable
+    algo_plan = RecoPlan(PlanAlgo)
+    observed[] = false
+    on(fun, algo_plan, :scale)
+    algo_plan.scale = 2.0
+    @test observed[]
+    @test algo_plan[:scale] isa Observable
   end
-
-  @testset "Traversal" begin
-    plan = toPlan(algo)
-
-    parameter = plan.parameter
-    @test parameter isa RecoPlan
-    @test parameter == first(children(plan))
-    @test plan === AbstractTrees.parent(parameter)
-
-    pre_plan = parameter.pre
-    reco_plan = parameter.reco
-    param_children = children(parameter)
-    @test length(param_children) == 2
-    for child in [pre_plan, reco_plan]
-      @test child isa RecoPlan
-      @test parameter == AbstractTrees.parent(child)
-      @test in(child, param_children)
-    end
-
-  end
-
 end

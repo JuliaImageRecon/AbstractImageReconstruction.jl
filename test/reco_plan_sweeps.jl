@@ -12,28 +12,29 @@
   end
   
   @reconstruction struct SweepAlgorithm <: AbstractTestBase
-    @parameter parameter::NestedParams
+    pre::SweepParams = SweepParams()
+    reco::SweepParams = SweepParams()
+    scale::Float64 = 1.0
   end
-
+  AIR.perform(algo::SweepAlgorithm, x) = algo.scale * (x + algo.pre.value) * algo.reco.iterations
 
   pre = SweepParams(reg = 0.001)
   reco = SweepParams(iterations = 5)
-  nested_params = NestedParams(pre, reco)
-  algo = SweepAlgorithm(nested_params)
+  algo = SweepAlgorithm(pre = pre, reco = reco)
   base = toPlan(algo)
   
   @testset "Construction" begin  
-    sweep1 = PlanSweep(base.parameter.pre, :value, [1.0, 2.0, 3.0])
+    sweep1 = PlanSweep(base.pre, :value, [1.0, 2.0, 3.0])
     @test sweep1.plan isa RecoPlan{SweepParams}
     @test sweep1.field == :value
     @test sweep1.values == [1.0, 2.0, 3.0]
     @test sweep1 isa PlanSweep{Float64}
     
-    sweep2 = PlanSweep(base.parameter.pre, :iterations, [5, 10, 15])
+    sweep2 = PlanSweep(base.pre, :iterations, [5, 10, 15])
     @test sweep2.values == [5, 10, 15]
     @test sweep2 isa PlanSweep{Int}
     
-    sweep3 = PlanSweep(base.parameter.pre, :value, 1.0:0.5:2.0)
+    sweep3 = PlanSweep(base.pre, :value, 1.0:0.5:2.0)
     @test sweep3.values == [1.0, 1.5, 2.0]
   end
   
@@ -177,6 +178,37 @@
     end
   end
   
+  @testset "Algorithm plans" begin
+    @test base isa RecoPlan{SweepAlgorithm}
+
+    # Sweep over a parameter of an algorithm
+    sweep = @plan_sweep base.pre.value = [1.0, 2.0, 3.0]
+    @test length(sweep) == 3
+    plans = collect(sweep)
+    @test all(p -> p isa RecoPlan{SweepAlgorithm}, plans)
+    @test [p.pre.value for p in plans] == [1.0, 2.0, 3.0]
+    @test all(p -> AbstractTrees.parent(p) === nothing, plans)
+    algos = build.(plans)
+    @test all(a -> a isa SweepAlgorithm, algos)
+    @test [reconstruct(a, 0.0) for a in algos] == [5.0, 10.0, 15.0]
+    # The base plan is unchanged
+    @test base.pre.value == 1.0
+
+    # Sweep over a field of the algorithm itself
+    scale_sweep = PlanSweep(base, :scale, [1.0, 2.0])
+    @test [build(p).scale for p in scale_sweep] == [1.0, 2.0]
+
+    # Combined sweeps
+    prod_sweep = Iterators.product(scale_sweep, PlanSweep(base.reco, :iterations, [1, 2, 3]))
+    @test length(prod_sweep) == 6
+    results = [reconstruct(build(prod_sweep[i]), 0.0) for i in 1:length(prod_sweep)]
+    expected = [s * 1.0 * it for (s, it) in Base.Iterators.product([1.0, 2.0], [1, 2, 3])]
+    @test results == vec(expected)
+
+    z = Iterators.zip(scale_sweep, PlanSweep(base.pre, :value, [3.0, 4.0]))
+    @test [reconstruct(build(z[i]), 0.0) for i in 1:2] == [1.0 * 3.0 * 5, 2.0 * 4.0 * 5]
+  end
+
   @testset "Error detection" begin
     @testset "Invalid values" begin
       base_plan = RecoPlan(SweepParams)
@@ -192,11 +224,23 @@
       base_plan = RecoPlan(SweepParams)
 
       # Non-existent field in constructor
-      @test_throws ErrorException PlanSweep(base_plan, :nonexistent, [1, 2])
+      @test_throws PlanError PlanSweep(base_plan, :nonexistent, [1, 2])
 
       # Non-existent field via macro
-      @test_throws ErrorException begin
+      @test_throws PlanError begin
         @plan_sweep base_plan.nonexistent = [1, 2]
+      end
+    end
+
+    @testset "Index out of range" begin
+      base_plan = RecoPlan(SweepParams)
+      s1 = PlanSweep(base_plan, :value, [0.1, 0.5])
+      s2 = PlanSweep(base_plan, :iterations, [1, 2])
+      for sweep in (s1, Iterators.product(s1, s2), Iterators.zip(s1, s2))
+        n = length(sweep)
+        @test_throws Union{BoundsError, ArgumentError} sweep[n + 1]
+        @test_throws Union{BoundsError, ArgumentError} sweep[0]
+        @test_throws Union{BoundsError, ArgumentError} sweep(n + 1)
       end
     end
 

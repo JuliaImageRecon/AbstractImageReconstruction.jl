@@ -7,40 +7,35 @@
 [![codecov.io](http://codecov.io/github/JuliaImageRecon/AbstractImageReconstruction.jl/coverage.svg?branch=main)](http://codecov.io/github/JuliaImageRecon/AbstractImageReconstruction.jl?branch=main)
 
 
-This package contains an interface and type hierarchy for image reconstruction algorithms and their parameters, together with associated utility tools.
+AbstractImageReconstruction runs, configures, saves and loads medical image reconstructions. The reconstructions themselves
+come from packages for an imaging modality, such as [CTReco.jl](https://github.com/JuliaImageRecon/CTReco.jl) for CT,
+[MPIReco.jl](https://github.com/MagneticParticleImaging/MPIReco.jl) for magnetic particle imaging and
+[MRIReco.jl](https://github.com/MagneticResonanceImaging/MRIReco.jl) for MRI.
+
+## Usage
+
+A package offers its reconstructions by name. With the package for Radon data that the
+[documentation](https://JuliaImageRecon.github.io/AbstractImageReconstruction.jl) builds:
+
+```julia
+RecoForms(Radon())                      # the names of the reconstructions
+form = RecoForm(Radon(), "iterative")   # the settings with their limits and choices
+
+image = reconstruct(Radon(), "iterative", data; shape = (32, 32, 32), angles, iterations = 10)
+```
+
+There are three layers, and each one works without those above it:
+
+* A **form** is a flat list of settings with texts and limits, for scripts and graphical interfaces. Its choices exchange
+  whole steps of the reconstruction.
+* A **plan** is the full tree of steps and settings. It can be incomplete, changed, observed and saved.
+* An **algorithm** is ordinary Julia code with fixed settings. It can loop, branch and run other algorithms.
 
 ## Installation
 
-Within Julia, use the package manager:
+A reconstruction package installs AbstractImageReconstruction with it. To write one, add it with the package manager:
+
 ```julia
 using Pkg
 Pkg.add("AbstractImageReconstruction")
 ```
-AbstractImageReconstruction is not intended to be used alone, but together with an image reconstruction package that implements the provided interface, such as [MPIReco.jl](https://github.com/MagneticParticleImaging/MPIReco.jl).
-
-## Usage
-Concrete construction of reconstruction algorithms depends on the implementation of the reconstruction package. Once an algorithm is constructed with the given parameters, images can be reconstructed as follows:
-```julia
-using AbstractImageReconstruction, MPIReco
-
-params = ... # Setup reconstruction parameter
-algo = ... # Setup chosen algorithm with params
-raw = ... # Setup raw data
-
-image = reconstruct(algo, raw)
-```
-
-Once an algorithm is constructed it can be transformed into a `RecoPlan`. These are mutable and transparent wrappers around the nested types of the algorithm and its parameters, that can be stored and restored to and from TOML files.
-
-```julia
-plan = toPlan(algo)
-savePlan(MPIReco, "Example", plan)
-plan = loadPlan(MPIReco, "Example", [MPIReco, RegularizedLeastSquares, MPIFiles])
-
-algo2 = build(plan)
-algo == algo2 # true
-```
-
-Unlike concrete algorithm instances, a `RecoPlan` may still be missing certain values of its fields and it can encode the structure of an image reconstruction algorithm without concrete parameterization.
-
-It is also possible to attach listeners to `RecoPlan` fields using `Observables.jl`, which call user-specified functions when they are changed. This allows specific `RecoPlans` to provide smart default parameter choices or embedding a plan into a GUI.
