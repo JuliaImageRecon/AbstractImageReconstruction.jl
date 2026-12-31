@@ -278,7 +278,7 @@ function _build_kwarg_constructor(spec::StructSpec; prevalidate::Bool = false)
 end
 
 # Text of a default as written in the definition
-function defaulttext(ex)
+function expressiontext(ex)
   ex isa Expr && return string(Base.remove_linenums!(copy(ex)))
   ex isa Union{Symbol, QuoteNode} && return string(ex)
   return repr(ex)
@@ -286,7 +286,7 @@ end
 
 # Record the defaults of the fields for printing plans, see `fielddefaults`
 function _build_fielddefaults(spec::StructSpec)
-  entries = [Expr(:kw, field.name, defaulttext(field.default)) for field in spec.fields if field.default !== notspecified]
+  entries = [Expr(:kw, field.name, expressiontext(field.default)) for field in spec.fields if field.default !== notspecified]
   value = isempty(entries) ? :(NamedTuple()) : Expr(:tuple, Expr(:parameters, entries...))
   return :($AbstractImageReconstruction.fielddefaults(::Type{<:$(spec.name)}) = $value)
 end

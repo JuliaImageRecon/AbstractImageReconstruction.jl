@@ -9,6 +9,8 @@ Base.copy(::RecoForm)
 AbstractImageReconstruction.saveForm
 AbstractImageReconstruction.loadForm
 AbstractImageReconstruction.choice
+AbstractImageReconstruction.entries
+AbstractImageReconstruction.defaulttext
 AbstractImageReconstruction.RecoPlan(::RecoForm)
 AbstractImageReconstruction.label
 AbstractImageReconstruction.helptext

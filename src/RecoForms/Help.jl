@@ -42,10 +42,10 @@ function Base.show(io::IO, ::MIME"text/plain", h::FormHelp)
   end
   printstyled(io, something(label(h.form), "RecoForm"); bold = true)
   isnothing(helptext(h.form)) || showtext(io, helptext(h.form), 0)
-  for group in sort!(unique(e.group for e in formentries(h.form)); by = !isnothing)
+  for group in sort!(unique(e.group for e in entries(h.form)); by = !isnothing)
     print(io, "\n")
     isnothing(group) || printstyled(io, "\n", group; bold = true)
-    for e in formentries(h.form)
+    for e in entries(h.form)
       e.group == group || continue
       print(io, "\n")
       showhelp(io, h.form, e, 2; value = true)
@@ -56,7 +56,7 @@ end
 # The entries with the key and the forms that have them. Entries with the same texts are given once.
 function holdersof(form::RecoForm, key::Symbol)
   found = Tuple{RecoForm, FormEntry}[]
-  for e in formentries(form)
+  for e in entries(form)
     haskeyof(e, key) && push!(found, (form, e))
     foreach(f -> append!(found, holdersof(f, key)), choiceforms(e))
   end
@@ -81,11 +81,11 @@ function showhelp(io::IO, form::RecoForm, e::FormEntry, indent::Int; value::Bool
   for (name, f) in nested
     print(io, "\n", " "^(indent + 2), repr(name))
     isnothing(helptext(f)) || showtext(io, helptext(f), indent + 4)
-    isempty(formentries(f)) ||
-      showtext(io, "Settings: " * join((settingtext(f, n) for n in formentries(f)), ", "), indent + 4)
+    isempty(entries(f)) ||
+      showtext(io, "Settings: " * join((settingtext(f, n) for n in entries(f)), ", "), indent + 4)
   end
   # The settings of the choices, with the names of the choices if a key has several meanings
-  settings = [(name, f, n) for (name, f) in nested for n in formentries(f)]
+  settings = [(name, f, n) for (name, f) in nested for n in entries(f)]
   for (_, f, n) in unique(((_, _, n),) -> description(n), settings)
     same = [name for (name, _, other) in settings if description(other) == description(n)]
     several = any(((_, _, other),) -> other.key == n.key && description(other) != description(n), settings)

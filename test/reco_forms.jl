@@ -363,6 +363,17 @@ entryof(form, key) = AIR.findentry(form, key)
     @test RecoForms(FormMod()) isa AbstractVector && only(RecoForms(FormMod())).name == "form"
   end
 
+  @testset "Entries and defaults" begin
+    form = testform()
+    # Independent of the choices, those of a choice are in its form
+    solver = first(AIR.entries(form))
+    @test solver.key == :solver
+    fista = last(solver.choices[2])
+    @test :step in [e.key for e in AIR.entries(fista)] && !haskey(form, :step)
+    @test AIR.defaulttext(form, :scale) == "1.0" && AIR.defaulttext(fista, :step) == "0.5"
+    @test isnothing(AIR.defaulttext(form, :step))
+  end
+
   @testset "Help" begin
     form = testform()
     text(args...) = sprint(show, MIME"text/plain"(), AIR.help(args...))

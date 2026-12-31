@@ -87,7 +87,7 @@ valuetypes(form::RecoForm) = valuetypes(RecoPlan(form))
 
 # Write the entries and texts of a form to `table`
 function lowerform!(table::AbstractDict, ctx::PlanContext, form::RecoForm)
-  table["entries"] = Any[lowerentry(ctx, form, e) for e in formentries(form)]
+  table["entries"] = Any[lowerentry(ctx, form, e) for e in entries(form)]
   isnothing(label(form)) || (table["label"] = label(form))
   isnothing(helptext(form)) || (table["help"] = helptext(form))
   isempty(custom(form)) || (table["custom"] = custom(form))
@@ -110,7 +110,7 @@ function lowerentry(ctx::PlanContext, form::RecoForm, e::FormEntry)
     if value isa RecoForm
       RecoPlan(value) === current || (c["value"] = lowerplan(at_choice, RecoPlan(value)))
       lowerform!(c, at_choice, value)
-      isempty(formentries(value)) && delete!(c, "entries")
+      isempty(entries(value)) && delete!(c, "entries")
     elseif value !== current
       c["value"] = lowervalue(at_choice, type(plan, property), value)
     end
