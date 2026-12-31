@@ -14,7 +14,7 @@ end
 makedocs(
     format = Documenter.HTML(;
         prettyurls=get(ENV, "CI", "false") == "true",
-        canonical="https://github.com/JuliaImageRecon/AbstractImageReconstruction.jl",
+        canonical="https://JuliaImageRecon.github.io/AbstractImageReconstruction.jl/stable",
         assets=String[],
         collapselevel=1,
     ),

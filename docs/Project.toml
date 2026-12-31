@@ -14,7 +14,7 @@ Tomograms = "a558cd07-c343-4fc3-8cfc-66b31d775242"
 TomographicProblems = "b54b7fca-52f0-4877-80a2-d07011eef603"
 
 [sources]
-AbstractImageReconstruction = {path = "/home/niklas/git/CTOperators/dev/AbstractImageReconstruction"}
+AbstractImageReconstruction = {path = ".."}
 
 [compat]
 CTOperators = "0.4"

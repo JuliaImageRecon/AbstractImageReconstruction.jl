@@ -1,5 +1,5 @@
 include("../../literate/example/example_include_all.jl") #hide
-using AbstractImageReconstruction: choice, custom, helptext #hide
+using AbstractImageReconstruction: choice, custom, defaulttext, entries, helptext #hide
 
 # # Show a Form in a Frontend
 # A `RecoForm` holds what a graphical interface or a server needs to show the settings of a reconstruction, and it takes the
@@ -63,6 +63,14 @@ listinputs(form)
 for (name, value) in method.choices
   println(name, ": ", helptext(value), " Settings: ", join((entry.label for entry in value), ", "))
 end
+
+# To create the inputs of all choices once and only show or hide them, use `AbstractImageReconstruction.entries`. It does not
+# depend on the current choices. `entries(form)` gives the entries of the form, and `entries(value)` those of a choice.
+
+# ## Showing defaults
+# A setting without a value uses the default of the parameters. `AbstractImageReconstruction.defaulttext(form, key)` is this
+# default as it is written in their definition, for example as a placeholder. It is `nothing` if there is none:
+[entry.key => defaulttext(form, entry.key) for entry in entries(form)]
 
 # ## Adding data for the display
 # Data that only one frontend needs, such as the kind of an input, belong into the dictionary

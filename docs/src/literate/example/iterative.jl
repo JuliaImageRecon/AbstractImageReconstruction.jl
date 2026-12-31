@@ -53,7 +53,8 @@ nothing #hide
 # a value is written, with `lower`, and read, with `lift`. We do so for the penalty `L2` and the constraint
 # `PositiveProjection`. The first one is described by its fields, the second one has none:
 using AbstractImageReconstruction.StructUtils
-StructUtils.lower(::Radon, x::Union{L2, PositiveProjection}) = StructUtils.make(Dict{String, Any}, x)
+StructUtils.lower(::Radon, x::L2) = StructUtils.make(Dict{String, Any}, x)
+StructUtils.lower(::Radon, x::PositiveProjection) = StructUtils.make(Dict{String, Any}, x)
 StructUtils.lift(::Radon, ::Type{T}, source::AbstractDict) where {T <: L2} = StructUtils.make(Radon(), T, source)
 StructUtils.lift(::Radon, ::Type{PositiveProjection}, source::AbstractDict) = PositiveProjection(), source
 nothing #hide

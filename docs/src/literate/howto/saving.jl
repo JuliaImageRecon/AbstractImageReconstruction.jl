@@ -95,7 +95,7 @@ catch err
   showerror(stdout, err)
 end
 
-# The sizes of the caches of the plan store set with `cachesize!` (see the how-to on caching) are saved in the table
+# The sizes of the caches of the plan store set with `cachesize!` (see [Cache Results](caching.md)) are saved in the table
 # `caches` and set again when the plan is loaded.
 
 # ## Writing values of other types
