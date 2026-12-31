@@ -1,5 +1,5 @@
 include("../../literate/example/example_include_all.jl") #hide
-# # Constructors and State
+# # Validate and Compute State
 
 # The `@reconstruction` macro generates a keyword constructor and a positional constructor over the fields of an
 # algorithm. An algorithm is ready to use once it is constructed, directly or with `build` from a `RecoPlan`, which
@@ -33,6 +33,28 @@ try
   ThresholdAlgorithm(min_value = 1.0, max_value = 0.5)
 catch e
   e
+end
+
+# All failed checks are reported, not only the first one. `build` collects them over the whole plan, together with the
+# required properties without value, and throws `PlanErrors`. Its field `errors` holds one `PlanError` per error with
+# the path of the property, so that a frontend can show each message at the input it belongs to:
+
+@parameter struct GridParameters{F, S} <: AbstractImageReconstructionParameters
+  shape::Tuple{Int, Int}
+  fov::F = nothing
+  spacing::S = nothing
+
+  @validate begin
+    @assert all(>(0), shape) "shape must be positive"
+    @assert isnothing(fov) || isnothing(spacing) "give either fov or spacing, not both"
+  end
+end
+
+plan = RecoPlan(GridParameters; shape = (0, 8), fov = (1, 1), spacing = (1, 1))
+try
+  build(plan)
+catch e
+  showerror(stdout, e)
 end
 
 # ## Holding state
@@ -82,7 +104,7 @@ typeof(algo)
 # ## Caching state
 
 # `initstate` runs with the cache stores of the new algorithm in scope, so cached steps and calls in it keep expensive
-# results across constructions (see [Caching Results](caching.md)). With the scope `:shared`, the algorithms
+# results across constructions (see [Cache Results](caching.md)). With the scope `:shared`, the algorithms
 # constructed in one `withcaches` context reuse the result:
 
 expensiveoperator(n) = ones(n, n)

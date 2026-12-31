@@ -1,6 +1,6 @@
 include("../../literate/example/example_include_all.jl") #hide
 
-# # Registering Plans
+# # Register Plans and Forms
 # A reconstruction package provides ready plans for its algorithms, and users load them by name. The plans and the
 # modules whose types they contain are kept in the registry of the package's modality.
 
@@ -10,26 +10,27 @@ include("../../literate/example/example_include_all.jl") #hide
 # ```julia
 # struct Radon <: AbstractModality end
 # const PLANS = PlanRegistry(paths = [joinpath(@__DIR__, "..", "plans")],
-#   modules = [OurRadonReco, RegularizedLeastSquares])
+#   modules = [OurRadonReco, TomographicProblems])
 # AbstractImageReconstruction.registry(::Radon) = PLANS
 # AbstractImageReconstruction.modality(::Type{<:AbstractRadonAlgorithm}) = Radon()
 # ```
 # The registry is a constant of the package, so that it is part of the precompiled package. Its modules are those of
-# the package and of the packages whose types the plans contain, here RegularizedLeastSquares for the solvers and the
-# regularization terms. Types are looked up in these modules and their submodules, exported or not, and the types of
+# the package and of the packages whose types the plans contain, here TomographicProblems for the solvers, penalties
+# and constraints. Types are looked up in these modules and their submodules, exported or not, and the types of
 # Julia's `Base` are always available. Functions, for links and as values, come from the registered modules only,
 # because loading a plan calls the functions of its links; `addmodule!(Radon(), Base)` would let files call any
 # function of `Base`. The name of the modality is written to the files; `modalityname` changes it.
 
 # ## Listing and loading plans
-# `plannames` lists the plans of the registry, the file names without `.toml`:
-plannames(Radon())
+# `RecoPlans` lists the plans of the registry, the file names without `.toml`. A plan file can also hold a form, see
+# [Define a Form](forms.md), and `RecoForms` lists only these files:
+RecoPlans(Radon())
 
 # `RecoPlan(Radon(), name; kwargs...)` loads a plan by its name, or from a path to a file, and sets the keywords with
 # the rules of `setAll!`:
 plan = RecoPlan(Radon(), "iterative"; frames = collect(1:3), shape = size(images)[1:3], angles)
 
-# The plan file holds the solver, the number of iterations and the regularization terms; the data determine the
+# The plan file holds the solver, the number of iterations and the penalties; the data determine the
 # shape and the angles:
 savePlan(stdout, RecoPlan(Radon(), "iterative"), Radon())
 
@@ -37,8 +38,8 @@ savePlan(stdout, RecoPlan(Radon(), "iterative"), Radon())
 # `reconstruct(Radon(), name, data; kwargs...)` loads the plan, sets the keywords, builds the algorithm and
 # reconstructs:
 params = (; frames = collect(1:3), shape = size(images)[1:3], angles)
-image_filtered = reconstruct(Radon(), "filtered", sinograms; params...)
-image_iter = reconstruct(Radon(), "iterative", sinograms; params..., eltype = eltype(sinograms))
+image_direct = reconstruct(Radon(), "direct", sinograms; params...)
+image_iter = reconstruct(Radon(), "iterative", sinograms; params...)
 nothing #hide
 
 # The figure shows the first three frames at slice `z = 12`: the phantom, the sinogram and the reconstructions of the
@@ -47,25 +48,31 @@ fig = Figure()
 for i = 1:3
   plot_image(fig[i,1], images[:, :, 12, i], title = i == 1 ? "Phantom" : "")
   plot_image(fig[i,2], sinograms[:, 12, :, i], title = i == 1 ? "Sinogram" : "")
-  plot_image(fig[i,3], image_filtered[:, :, 12, i], title = i == 1 ? "Filtered BP" : "")
+  plot_image(fig[i,3], image_direct[:, :, 12, i], title = i == 1 ? "Filtered BP" : "")
   plot_image(fig[i,4], image_iter[:, :, 12, i], title = i == 1 ? "Iterative" : "")
 end
 resize_to_layout!(fig)
 fig
 
-# With `cache = true`, the registry keeps the plan as loaded, together with its plan store, by the file and its
-# modification time. Each call works on a copy of the kept plan, which shares the store: results of `:shared` caches
-# (see the how-to on caching) are reused by the next calls, while the keywords of one call do not carry over to the
+# The registry keeps the plan as loaded, together with its plan store, by the file and its modification time. Each call works on a copy of the kept plan, which shares the store: results of `:shared` caches
+# (see [Cache Results](caching.md)) are reused by the next calls, while the keywords of one call do not carry over to the
 # next. A changed file is loaded again. Results are kept within the `maxsize` of each cache, so calls whose keywords
-# alternate between values that enter a cache key compute again; `cachesize!` on the kept plan's store keeps more.
-image_iter = reconstruct(Radon(), "iterative", sinograms; cache = true, params..., eltype = eltype(sinograms),
+# alternate between values that enter a cache key compute again. To keep more results, load the plan with `RecoPlan` and
+# use `cachesize!` on it.
+image_iter = reconstruct(Radon(), "iterative", sinograms; params...,
   iterations = 5)
 nothing #hide
 #-
 RecoPlan(Radon(), "iterative").reco.iterations
 
-# `emptycaches!(Radon())` removes the kept plans with their stores:
+# The results stay in memory, also that of a GPU, as long as the plan is kept. The registry keeps the 3 most recently used
+# plans. `cachesize!` changes this number, the keyword `maxplans` of `PlanRegistry` sets it for a new registry, and
+# `emptycaches!` removes the kept plans with their results. A single call with `cache = false` does not use or keep a plan:
+cachesize!(Radon(), 1)
 emptycaches!(Radon())
+image_iter = reconstruct(Radon(), "iterative", sinograms; cache = false, params..., iterations = 5)
+cachesize!(Radon(), 3)
+nothing #hide
 
 # ## Adding plans and modules
 # Other packages, and users, add folders of plans and modules to a registry, also of a modality they do not own. A
@@ -74,7 +81,7 @@ dir = mktempdir()
 plan = RecoPlan(Radon(), "iterative"; iterations = 3)
 savePlan(joinpath(dir, "fast.toml"), plan, Radon())
 addplans!(Radon(), dir)
-plannames(Radon())
+RecoPlans(Radon())
 
 # `addmodule!` adds a module whose types plans may contain. A package calls both in its `__init__`, because the
 # registry is a constant of the package that owns the modality and changes to it are not precompiled with another
@@ -96,7 +103,7 @@ addmodule!(Radon(), @__MODULE__)
 # ## Listing options
 # `options(plan, path)` returns the types of parameters and algorithms of the registered modules that fit a property,
 # for example for a graphical interface. The modality comes from the root algorithm of the plan:
-plan = RecoPlan(Radon(), "filtered")
+plan = RecoPlan(Radon(), "direct")
 options(plan, "reco")
 #-
 options(plan, "pre")

@@ -1,6 +1,6 @@
 include("../../literate/example/example_include_all.jl") #hide
 
-# # Saving and Loading Plans
+# # Save and Load Plans
 # A `RecoPlan` is saved as a TOML file and loaded again. The file holds the structure of the algorithm and the values
 # of its properties, not the binary representation of the algorithm. A plan loaded from a file is built with the
 # keyword constructors of the package, so the file stays usable as long as the keywords do. Plans are saved for a
@@ -54,11 +54,12 @@ loaded.reco.angles == reco.angles
 # tuples likewise with their declared element type. Values whose plain data is read as their type anyway are written
 # without it: types and functions by their name, and `Int64`, `Float64`, `Bool` and `String` values, except a string
 # that names a type or function of the declared type. Keys that start with `_` belong to
-# AbstractImageReconstruction: `lower` and `lift` see the value only. The example package saves the regularization
-# terms of the iterative reconstruction, structs of RegularizedLeastSquares, with its own methods (see the iterative
-# reconstruction of the example). The vector `reg` has an abstract element type, so each term is saved with its type:
-plan = RecoPlan(IterativeRadonReconstructionParameters; solver = CGNR, iterations = 10,
-  reg = [L2Regularization(0.001), PositiveRegularization()], shape)
+# AbstractImageReconstruction: `lower` and `lift` see the value only. The example package saves the penalties and
+# constraints of the iterative reconstruction, types of TomographicProblems, with its own methods (see
+# [Add an Iterative Algorithm](../tutorials/iterative.md)). The vector `penalties` has an abstract element type, so each
+# penalty is saved with its type:
+plan = RecoPlan(IterativeRadonReconstructionParameters; solver = CGNRSpec, iterations = 10,
+  penalties = [L2(0.001)], constraints = [PositiveProjection()], shape)
 savePlan(stdout, plan, Radon())
 
 # A value without a method, such as an operator, a closure or an array on a GPU, is an `ArgumentError` that names the
@@ -94,7 +95,7 @@ catch err
   showerror(stdout, err)
 end
 
-# The sizes of the caches of the plan store set with `cachesize!` (see the how-to on caching) are saved in the table
+# The sizes of the caches of the plan store set with `cachesize!` (see [Cache Results](caching.md)) are saved in the table
 # `caches` and set again when the plan is loaded.
 
 # ## Writing values of other types
@@ -215,9 +216,7 @@ savePlan(stdout, plan, Radon())
 
 # `StructUtils.make` calls the type it gets, with its type parameters, with the values of the fields. A type whose
 # constructors do not fit this, or that needs any other handling, gets its own `lift` method of the modality for
-# `Type{<:ThatType}`. The example package does so for `L2Regularization` of RegularizedLeastSquares, which only has a
-# constructor without type parameters:
-StructUtils.lift(::Radon, ::Type{<:L2Regularization}, source::AbstractDict) = L2Regularization(source["λ"]), source
+# `Type{<:ThatType}`, which returns the value and `source`.
 
 # A server keeps its files elsewhere and finds them by their id. Its style lifts the file from the id:
 struct ServerStyle <: AbstractPlanStyle

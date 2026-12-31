@@ -1,6 +1,6 @@
 include("../../literate/example/example_include_all.jl") #hide
 
-# # Observing and Linking Properties
+# # Observe and Link Properties
 # Each property of a `RecoPlan` has an `Observable` from [Observables.jl](https://github.com/JuliaGizmos/Observables.jl),
 # a container that calls listeners whenever its value changes. A frontend uses them to show a plan and to follow its
 # changes. Links derive the value of a property from other properties, for example a default that depends on the data.
@@ -12,7 +12,7 @@ using Observables
 plan = RecoPlan(IterativeRadonAlgorithm;
   pre = RecoPlan(RadonPreprocessingParameters; frames = collect(1:3)),
   reco = RecoPlan(IterativeRadonReconstructionParameters; angles, shape, iterations = 10,
-    reg = [L2Regularization(0.001)], solver = CGNR))
+    penalties = [L2(0.001)], solver = CGNRSpec))
 
 # ## Listening to a property
 # `plan[:name]` returns the `Observable` of a property, and `on(f, plan, :name)` adds a listener to it. Our listener
@@ -52,13 +52,13 @@ path_seen
 # A property is set, derived or missing. A missing property has no value, and `build` leaves it out so that the default
 # of the constructor applies. Printing a plan shows defaults in a muted form and marks required properties without
 # value, here the solver:
-plan.reco.eltype = missing
+plan.reco.penalties = missing
 plan.reco.solver = missing
-ismissing(plan.reco, :eltype)
+ismissing(plan.reco, :penalties)
 #-
 plan.reco
 #-
-plan.reco.solver = CGNR;
+plan.reco.solver = CGNRSpec;
 
 # ## Linking properties
 # A link derives the value of a property from other properties while the property is not set. For example, we average
@@ -126,7 +126,7 @@ catch err
 end
 
 # Plan files hold links by the name of their function, so a link saved to a file needs a function with a name, see
-# [Saving and Loading Plans](saving.md).
+# [Save and Load Plans](saving.md).
 
 # ## Clearing and copying
 # `clear!` sets all properties to `missing`, and nested plans are kept and cleared. Each property keeps its

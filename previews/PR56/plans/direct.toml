@@ -1,0 +1,82 @@
+modality = "Radon"
+syntax = 1
+
+[plan]
+_type = "OurRadonReco.DirectRadonAlgorithm"
+
+    [plan.pre]
+    _type = "OurRadonReco.RadonPreprocessingParameters"
+
+    [plan.reco]
+    _type = "OurRadonReco.RadonFilteredBackprojectionParameters"
+    window = "hann"
+
+[form]
+label = "Direct reconstruction"
+help = "Computes the image in a single step."
+
+    [[form.entries]]
+    key = "method"
+    target = "reco"
+    label = "Method"
+    group = "Method"
+
+        [[form.entries.choices]]
+        name = "Filtered back projection"
+        help = "Sharp edges, amplifies noise."
+
+            [[form.entries.choices.entries]]
+            key = "window"
+            target = "window"
+            label = "Window of the filter"
+            help = "Hann gives a smoother image, no window a sharper one with more noise."
+
+                [[form.entries.choices.entries.choices]]
+                name = "Hann"
+                [[form.entries.choices.entries.choices]]
+                name = "None"
+                value = "ramlak"
+            [[form.entries.choices.entries]]
+            key = "shape"
+            target = "shape"
+            label = "Image size"
+            group = "Image"
+            unit = "voxels"
+            [[form.entries.choices.entries]]
+            key = "angles"
+            target = "angles"
+            label = "Angles of the views"
+            group = "Data"
+            unit = "rad"
+        [[form.entries.choices]]
+        name = "Back projection"
+        help = "Blurred, without a filter."
+
+            [form.entries.choices.value]
+            _type = "OurRadonReco.RadonBackprojectionParameters"
+
+            [[form.entries.choices.entries]]
+            key = "shape"
+            target = "shape"
+            label = "Image size"
+            group = "Image"
+            unit = "voxels"
+            [[form.entries.choices.entries]]
+            key = "angles"
+            target = "angles"
+            label = "Angles of the views"
+            group = "Data"
+            unit = "rad"
+    [[form.entries]]
+    key = "frames"
+    target = "pre.frames"
+    label = "Frames"
+    help = "The frames of the measurement to reconstruct, all if empty."
+    group = "Data"
+    [[form.entries]]
+    key = "averages"
+    target = "pre.numAverages"
+    label = "Averaged frames"
+    help = "This many frames are averaged into one. Averages reduce noise and blur motion."
+    group = "Data"
+    limits = [1, 10]

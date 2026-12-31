@@ -10,11 +10,52 @@ _type = "OurRadonReco.IterativeRadonAlgorithm"
     [plan.reco]
     _type = "OurRadonReco.IterativeRadonReconstructionParameters"
     iterations = 20
-    solver = "RegularizedLeastSquares.CGNR"
+    solver = "TomographicProblems.RegLS.CGNRSpec"
 
-        [[plan.reco.reg]]
-        _type = "RegularizedLeastSquares.L2Regularization{Float64}"
-        _value = { "λ" = 0.001 }
-        [[plan.reco.reg]]
-        _type = "RegularizedLeastSquares.PositiveRegularization"
-        _value = {}
+        [[plan.reco.constraints]]
+        _type = "TomographicProblems.PositiveProjection"
+
+            [plan.reco.constraints._value]
+
+        [[plan.reco.penalties]]
+        _type = "TomographicProblems.L2{Float64}"
+
+            [plan.reco.penalties._value]
+            lambda = 0.001
+
+[form]
+label = "Iterative reconstruction"
+help = "Fits the image to the data step by step. Slower than the direct reconstruction, with sharper edges."
+
+    [[form.entries]]
+    key = "iterations"
+    target = "reco.iterations"
+    label = "Iterations"
+    help = "More iterations give a sharper image with more noise."
+    group = "Solver"
+    limits = [1, 100]
+    [[form.entries]]
+    key = "shape"
+    target = "reco.shape"
+    label = "Image size"
+    group = "Image"
+    unit = "voxels"
+    [[form.entries]]
+    key = "frames"
+    target = "pre.frames"
+    label = "Frames"
+    help = "The frames of the measurement to reconstruct, all if empty."
+    group = "Data"
+    [[form.entries]]
+    key = "averages"
+    target = "pre.numAverages"
+    label = "Averaged frames"
+    help = "This many frames are averaged into one. Averages reduce noise and blur motion."
+    group = "Data"
+    limits = [1, 10]
+    [[form.entries]]
+    key = "angles"
+    target = "reco.angles"
+    label = "Angles of the views"
+    group = "Data"
+    unit = "rad"
