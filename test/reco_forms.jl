@@ -18,6 +18,9 @@ end
   step::Float64 = 0.5
   weight::W = FormNoWeight()
 end
+@parameter struct FormWrapped{S <: AbstractFormSolver} <: AbstractFormSolver
+  inner::S
+end
 @parameter struct FormWeights{W <: Vector{<:FormWeight}} <: AbstractImageReconstructionParameters
   weights::W = FormWeight[]
 end
@@ -40,7 +43,7 @@ end
 end
 AbstractImageReconstruction.perform(algo::FormAlgo, x) = x * algo.first * algo.solver.iterations
 end
-using .FormTypes: FormCGNR, FormFISTA, FormWeight, FormWeights, FormNoWeight, FormGrid, FormAlgo
+using .FormTypes: FormCGNR, FormFISTA, FormWrapped, FormWeight, FormWeights, FormNoWeight, FormGrid, FormAlgo
 
 struct FormMod <: AbstractModality end
 const FORM_DIR = mktempdir()
@@ -361,6 +364,20 @@ entryof(form, key) = AIR.findentry(form, key)
     @test printed(80) == "1 form for FormMod\n  \"form\"  Test  A form for the tests."
     @test printed(30) == "1 form for FormMod\n  \"form\"  Test  A form for ..."
     @test RecoForms(FormMod()) isa AbstractVector && only(RecoForms(FormMod())).name == "form"
+  end
+
+  @testset "Replaced steps" begin
+    entries = [FormEntry(:iterations, "solver.iterations"), FormEntry(:step, "solver.step"), FormEntry(:shape, "grid.shape")]
+    form = RecoForm(RecoPlan(FormAlgo; grid = RecoPlan(FormGrid), solver = RecoPlan(FormFISTA)), entries)
+    # The settings of the replaced step that the other one has are kept
+    AIR.setkeywords!(form, Pair{Symbol, Any}[:solver => FormCGNR(), :iterations => 3, :shape => (4, 4)])
+    @test build(form).solver == FormCGNR(iterations = 3)
+    @test keys(form) == [:iterations, :shape] && keys(copy(form)) == [:iterations, :shape]
+    # A setting whose step has another place is set by its name in the plan
+    form = RecoForm(RecoPlan(FormAlgo; grid = RecoPlan(FormGrid), solver = RecoPlan(FormFISTA; weight = RecoPlan(FormWeight))),
+                    [FormEntry(:value, "solver.weight.value"), FormEntry(:shape, "grid.shape")])
+    AIR.setkeywords!(form, Pair{Symbol, Any}[:solver => FormWrapped(FormFISTA(weight = FormWeight())), :value => 7.0, :shape => (4, 4)])
+    @test build(form).solver.inner.weight.value == 7.0
   end
 
   @testset "Entries and defaults" begin

@@ -122,6 +122,9 @@ struct RecoForm
     end
     return form
   end
+  # A copy of `form` for a copy of its plan, in which steps may have been replaced since the form was checked
+  RecoForm(form::RecoForm, plan::RecoPlan, entries::Vector{FormEntry}) =
+    new(plan, entries, label(form), helptext(form), deepcopy(custom(form)))
 end
 # The entry with the docstring of its field in the plan as help, if it has no help
 function withhelp(plan::RecoPlan, e::FormEntry)
@@ -540,8 +543,10 @@ end
 
 givesplan(e::FormEntry, value) = (value = chosenvalue(e, value); value isa RecoForm || isplankeyword(value))
 
-# Whether `key` is one of the choices of an entry with a plan that is none of the choices
+# Whether `key` belongs to a step that was replaced by another plan: it is a setting without choices above it that has no
+# property, or one of the choices of an entry with a plan that is none of the choices
 isreplaced(form::RecoForm, key::Symbol) =
+  any(((_, choices),) -> isempty(choices), entrieswith(form, key)) ||
   any(e -> form[e.key] isa RecoPlan && isnothing(choice(form, e)) && any(f -> key in allkeys(f), choiceforms(e)), form)
 
 # Set the keywords of `reconstruct`: the keys of the form and, for other names, the properties of the plan. Plans before
@@ -615,8 +620,7 @@ function withplans(form::RecoForm, copies)
                              for (name, value) in e.choices]
   copied_entries = [FormEntry(e.key, e.targets, e.label, e.help, e.group, e.unit, e.aliases, e.limits, copied(e))
                     for e in entries(form)]
-  return RecoForm(copies[RecoPlan(form)], copied_entries; label = label(form), help = helptext(form),
-                  custom = custom(form))
+  return RecoForm(form, copies[RecoPlan(form)], copied_entries)
 end
 
 Base.show(io::IO, form::RecoForm) =
