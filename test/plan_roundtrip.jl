@@ -161,6 +161,7 @@ const RT_FIELDS = RTFields(-3, Int32(7), 2.5, 1.5f0, "a \"b\"\nλ", true, :sym, 
     (:vec, [1, 2], missing), (:vec, Float32[1.5], missing), (:vec, [:a, :b], missing),
     (:tup, (1, "a", 2.5, true), missing), (:tup, (Int32(1), :a, rtblue), missing),
     # Types and functions by name, never with a tag
+    (:any, Union{Int64, String}[1, "a"], missing),
     (:any, Float32, nothing), (:any, RTConcrete, nothing), (:any, Vector{Int64}, nothing), (:any, rt_square, nothing),
     (:type, Float32, nothing), (:type, RTConcrete, nothing), (:type, Vector{Int64}, nothing),
     # Named tuples and unit ranges

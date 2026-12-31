@@ -96,6 +96,8 @@ function typestring(ctx::PlanContext, T, path::AbstractString)
     name = wrappername(ctx, T.name.wrapper, path)
     isempty(T.parameters) && return T === T.name.wrapper ? name : name * "{}"
     return name * "{" * join(map(p -> paramstring(ctx, p, path), T.parameters), ", ") * "}"
+  elseif T isa Union
+    return "Union{" * join(map(t -> typestring(ctx, t, path), Base.uniontypes(T)), ", ") * "}"
   end
   throw(cannotsave(path, "`$T` is not a type that can be named in a plan file"))
 end
